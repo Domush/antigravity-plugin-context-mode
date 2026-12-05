@@ -2,6 +2,13 @@
 
 All notable changes to `antigravity-plugin-context-mode` will be documented in this file.
 
+## [2.0.2] - 2026-12-04
+
+### Improved
+- **Faster Hook Execution & Lower Concurrency Overhead**: Added a zero-database fast path for guaranteed-safe tool calls, single-connection reuse, and read-only schema initialization checks to reduce hook latency and prevent database lock contention during parallel operations.
+- **Configurable Source File Ceiling**: Added an opt-in size ceiling and extensible language allowlist for programming source files so full code context is preserved for editing and review while minified bundles, oversized files, and large data dumps remain protected.
+- **Adaptive Line-Range Scaling & Hardened Command Checks**: Scaled dynamic line-slice limits smoothly for larger cutoffs and strengthened shell command inspection against chained commands and edge-case patterns.
+
 ## [2.0.1] - 2026-11-27
 
 ### Improved
