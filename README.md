@@ -94,7 +94,8 @@ Tested live on real-world build logs and source files in the Antigravity App:
 * 🧠 **Intelligent Language-Aware Chunking (v2.0)**: Intelligently chunks source code (JS, TS, Python, Java, C#, Go, Rust, Ruby, PHP, C/C++, Shell, SQL), Markdown, JSON, YAML, TOML, HTML/XML, and logs. Never slices methods, headings, or stack traces mid-block.
 * 🎯 **Context-Expanding Search Results**: `ctx_search` returns complete source code methods, paragraphs, or markdown sections intact, along with `startLine`, `endLine`, and enclosing scope metadata.
 * ⚡ **Thinking in Code**: Filters multi-thousand-line outputs in 50 ms via local sandboxed scripts.
-* 🔍 **Local SQLite FTS5 Search**: Indexes files and logs locally on your machine with BM25 keyword matching and trigram search.
+* 🔍 **Project-Scoped FTS5 Search**: Isolates searches and indexed files strictly per workspace by default, supports multi-directory path arrays and explicit global search overrides, and respects `.gitignore` rules during broad directory scans.
+* ⚙️ **Layered JSON Configuration & Automatic Retention**: Customize cutoffs, scan limits, ignored folders, and retention rules via `~/.context-mode/context-mode.json` or per-project `.agents/context-mode.json`, with automatic age-based pruning and incremental space reclamation under a 500 MB database ceiling.
 * 📊 **Built-In Sidecar Dashboard**: Real-time stats pane inside Antigravity showing tokens kept out of context.
 * 🔒 **100% Local & Private**: All indexed data stays on your machine in `~/.context-mode/context.db`. Zero network calls.
 * 📦 **Zero Dependencies**: Pure native Node.js (`node:sqlite`). No native builds, no `node-gyp`.
@@ -124,7 +125,7 @@ Once installed, Context Mode provides 7 specialized tools under `context-mode_ct
 | Tool | What It Does |
 | :--- | :--- |
 | **`ctx_execute`** | Runs sandboxed Node.js, Python, or PowerShell scripts to inspect files and extract answers without context dumps. |
-| **`ctx_search`** | Searches files, directories, or URLs with Just-In-Time auto-indexing using local SQLite FTS5 BM25 + Trigram RRF. |
+| **`ctx_search`** | Searches pre-indexed workspace content by default, or auto-indexes files, directories, path arrays, and URLs Just-In-Time using local SQLite FTS5 BM25 + Trigram RRF. |
 | **`ctx_batch`** | Runs multiple terminal commands in batch and indexes the combined output. |
 | **`ctx_stats`** | Displays a formatted context savings report and token metrics. |
 | **`ctx_resume`** | Returns recent indexed sources and state pointers after context compactions. |
@@ -141,16 +142,33 @@ Open the **Google Antigravity App** &rarr; **Customizations** &rarr; **Plugins**
 ### Adjust Cutoffs
 You can adjust the file read cutoff directly in the sidecar dashboard dropdown (`2 KB`, `4 KB`, `8 KB`, `16 KB`, `32 KB`, `64 KB`, or `none`).
 
-### Optional Environment Variables
-For fine-grained control alongside the dashboard settings, you can configure optional environment variables:
+### Configuration File (`context-mode.json`) & Environment Variables
+Context Mode supports layered JSON configuration alongside the dashboard settings and optional environment variables (precedence from lowest to highest: built-in defaults < `~/.context-mode/context-mode.json` < `<project>/.agents/context-mode.json` < environment variables < live dashboard overrides):
 
-| Variable | Purpose | Default |
-| :--- | :--- | :--- |
-| `CONTEXT_MODE_MAX_READ_BYTES` | General file read cutoff in bytes (`0` disables the limit) | `8192` (8 KB) |
-| `CONTEXT_MODE_MAX_LINE_RANGE` | Maximum line slice allowed without triggering the cutoff | Dynamic (`50`–`2000` lines) |
-| `CONTEXT_MODE_SOURCE_MAX_BYTES` | Separate size ceiling in bytes for programming source files (e.g. `65536` for 64 KB), preserving full code context while still capping minified bundles (`*.min.js`/`*.min.css`), oversized files, and data dumps | Unset (uses general cutoff) |
-| `CONTEXT_MODE_SOURCE_EXTENSIONS` | Additional comma-separated file extensions added to the built-in programming source allowlist (e.g. `.json,.yaml`) | Built-in source languages |
-| `CONTEXT_MODE_MAX_AUTO_INDEX_BYTES` | Maximum file size automatically indexed on interception (`0` disables) | `52428800` (50 MB) |
+- **Global config (`~/.context-mode/context-mode.json`):** Automatically created with defaults on first run so you can tune cutoffs, scan depth, ignored directories, and retention limits in one place.
+- **Per-project config (`.agents/context-mode.json`):** Optional project-level overrides inside any repository to customize limits, ignored folders, or default search scope for that workspace.
+
+Supported settings and environment overrides:
+
+| Setting (`context-mode.json`) | Environment Variable | Purpose | Default |
+| :--- | :--- | :--- | :--- |
+| `maxReadBytes` | `CONTEXT_MODE_MAX_READ_BYTES` | General file read cutoff in bytes (`0` disables) | `8192` (8 KB) |
+| `maxLineRange` | `CONTEXT_MODE_MAX_LINE_RANGE` | Maximum line slice allowed without triggering the cutoff | Dynamic (`50`–`2000` lines) |
+| `maxOutputPreviewBytes` | `CONTEXT_MODE_MAX_OUTPUT_BYTES` | Maximum inline command/batch output preview returned into context | `0.5×` read cutoff, clamped `1 KB`–`16 KB` (`4 KB` at 8 KB cutoff) |
+| `sourceMaxBytes` | `CONTEXT_MODE_SOURCE_MAX_BYTES` | Separate size ceiling in bytes for programming source files (preserving code context while capping minified bundles and data dumps) | Unset (uses general cutoff) |
+| `sourceExtensions` | `CONTEXT_MODE_SOURCE_EXTENSIONS` | Additional programming source file extensions (e.g. `[".json", ".yaml"]`) | Built-in source languages |
+| `maxAutoIndexBytes` | `CONTEXT_MODE_MAX_AUTO_INDEX_BYTES` | Maximum file size automatically indexed (`0` disables) | `5×` read cutoff, clamped `250 KB`–`2 MB` |
+| `maxScanBytes` | `CONTEXT_MODE_MAX_SCAN_BYTES` | Maximum unindexed/modified bytes per directory scan (`0` disables) | `250×` read cutoff, clamped `2 MB`–`10 MB` |
+| `defaultScanDepth` | `CONTEXT_MODE_DEFAULT_SCAN_DEPTH` | Default directory scan depth (also max depth for root scans) | `2` |
+| `maxSubdirScanDepth` | `CONTEXT_MODE_MAX_SUBDIR_SCAN_DEPTH` | Maximum allowed scan depth for explicit subdirectories | `5` |
+| `skipDotDirectories` | `CONTEXT_MODE_SKIP_DOT_DIRECTORIES` | Skip dot-prefixed entries during scans unless explicitly targeted | `true` |
+| `respectGitignore` | `CONTEXT_MODE_RESPECT_GITIGNORE` | Skip files and directories matched by `.gitignore` during scans unless explicitly targeted | `true` |
+| `ignoredDirs` | — | Directory names skipped during broad scans unless explicitly targeted (e.g. `node_modules`, `dist`, `logs`, `tmp`, `vendor`) | Built-in ignore list |
+| `maxDatabaseSizeMB` | `CONTEXT_MODE_MAX_DATABASE_SIZE_MB` | Maximum local SQLite database size in MB (`0` disables) | `500` |
+| `maxIndexedFileAgeDays` | `CONTEXT_MODE_MAX_INDEXED_FILE_AGE_DAYS` | Retention in days for unused indexed file entries | `30` |
+| `maxCommandOutputAgeDays` | `CONTEXT_MODE_MAX_COMMAND_OUTPUT_AGE_DAYS` | Retention in days for command and web outputs | `60` |
+| `maxEventAgeDays` | `CONTEXT_MODE_MAX_EVENT_AGE_DAYS` | Retention in days for activity journal events | `60` |
+| `defaultSearchScope` | `CONTEXT_MODE_DEFAULT_SEARCH_SCOPE` | Default scope when `path` is omitted (`worktree`, `session`, or `all`) | `"worktree"` |
 
 ### Uninstall
 To remove the plugin from your system:

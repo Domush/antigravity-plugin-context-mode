@@ -1,15 +1,17 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { computeDefaultAutoIndexBytes, loadConfig } from "../lib/config.js";
 
 export const DEFAULT_MAX_READ_BYTES = 8192; // 8 KB default cutoff
 export const DEFAULT_MAX_LINE_RANGE = 200; // 200 lines max un-indexed slice
 const MIN_DYNAMIC_LINE_RANGE = 50;
 const LINEAR_LINE_RANGE_THRESHOLD = 32768; // 32 KB
 const MAX_DYNAMIC_LINE_RANGE = 2000;
-const FALLBACK_MAX_AUTO_INDEX_BYTES = 50 * 1024 * 1024; // 50 MB default ceiling
+const FALLBACK_MAX_AUTO_INDEX_BYTES = 250 * 1024; // 250 KB default ceiling (5x 8 KB cutoff, clamped [250 KB, 2 MB])
 
 /** Built-in programming source code extensions (excludes data/config formats like .json/.yaml) */
 export const DEFAULT_SOURCE_EXTENSIONS = new Set([
@@ -63,36 +65,30 @@ function resolveDbPath(env = process.env) {
  * Optional size ceiling (in bytes) for source files matching the source allowlist.
  * Returns null when unset, <= 0, or invalid so default behavior stays 100% unchanged.
  */
-export function getSourceMaxBytes(env = process.env) {
-  return parsePositiveInt(env.CONTEXT_MODE_SOURCE_MAX_BYTES);
+export function getSourceMaxBytes(env = process.env, cwd = process.cwd()) {
+  const fromEnv = parsePositiveInt(env.CONTEXT_MODE_SOURCE_MAX_BYTES);
+  if (fromEnv !== null) return fromEnv;
+  return loadConfig({ cwd, env, createGlobalIfMissing: false }).sourceMaxBytes ?? null;
 }
 
 /**
  * Returns the active source file extension allowlist.
  * Comma-separated entries in CONTEXT_MODE_SOURCE_EXTENSIONS extend DEFAULT_SOURCE_EXTENSIONS.
  */
-export function getSourceExtensions(env = process.env) {
+export function getSourceExtensions(env = process.env, cwd = process.cwd()) {
   const extensions = new Set(DEFAULT_SOURCE_EXTENSIONS);
-  const raw = env.CONTEXT_MODE_SOURCE_EXTENSIONS;
-  if (raw && typeof raw === "string") {
-    for (const part of raw.split(",")) {
-      const cleaned = part.trim().toLowerCase();
-      if (!cleaned) continue;
-      const normalized = cleaned.startsWith(".") ? cleaned : `.${cleaned}`;
-      if (normalized.length > 1) {
-        extensions.add(normalized);
-      }
-    }
+  const cfg = loadConfig({ cwd, env, createGlobalIfMissing: false });
+  for (const ext of cfg.sourceExtensions || []) {
+    extensions.add(ext);
   }
   return extensions;
 }
 
-export function isSourceCodeExtension(ext, env = process.env) {
+export function isSourceCodeExtension(ext, env = process.env, cwd = process.cwd()) {
   const lower = String(ext || "").trim().toLowerCase();
   if (!lower) return false;
   if (DEFAULT_SOURCE_EXTENSIONS.has(lower)) return true;
-  if (!env.CONTEXT_MODE_SOURCE_EXTENSIONS) return false;
-  return getSourceExtensions(env).has(lower);
+  return getSourceExtensions(env, cwd).has(lower);
 }
 
 /** Excludes minified bundles (e.g. *.min.js, *.min.css) from the source allowlist */
@@ -100,11 +96,11 @@ export function isMinifiedSourceFile(filePath) {
   return /\.min\.(js|mjs|cjs|css)$/i.test(path.basename(filePath || ""));
 }
 
-/** Resolves the effective byte cutoff for a file, honoring CONTEXT_MODE_SOURCE_MAX_BYTES for non-minified source files */
-export function resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext, env = process.env }) {
+/** Resolves the effective byte cutoff for a file, honoring sourceMaxBytes for non-minified source files */
+export function resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext, env = process.env, cwd = process.cwd() }) {
   if (maxReadBytes === 0) return 0;
-  const sourceMaxBytes = getSourceMaxBytes(env);
-  if (sourceMaxBytes !== null && isSourceCodeExtension(ext, env) && !isMinifiedSourceFile(absPath)) {
+  const sourceMaxBytes = getSourceMaxBytes(env, cwd);
+  if (sourceMaxBytes !== null && isSourceCodeExtension(ext, env, cwd) && !isMinifiedSourceFile(absPath)) {
     return Math.max(maxReadBytes, sourceMaxBytes);
   }
   return maxReadBytes;
@@ -128,13 +124,15 @@ async function withStore(existingStore, fn) {
  * @param {object|null} [existingStore=null]
  * @returns {Promise<number>}
  */
-export async function getMaxAutoIndexBytes(sessionId = null, existingStore = null) {
+export async function getMaxAutoIndexBytes(sessionId = null, existingStore = null, cwd = process.cwd()) {
   try {
-    return await withStore(existingStore, (store) => store.getMaxAutoIndexBytes(sessionId));
+    return await withStore(existingStore, (store) => store.getMaxAutoIndexBytes(sessionId, cwd));
   } catch {
-    const parsed = parseNonNegativeInt(process.env.CONTEXT_MODE_MAX_AUTO_INDEX_BYTES);
-    if (parsed !== null) return parsed;
-    return FALLBACK_MAX_AUTO_INDEX_BYTES;
+    const cfg = loadConfig({ cwd, env: process.env, createGlobalIfMissing: false });
+    if (cfg.maxAutoIndexBytes !== null && cfg.maxAutoIndexBytes !== undefined) {
+      return cfg.maxAutoIndexBytes;
+    }
+    return computeDefaultAutoIndexBytes(cfg.maxReadBytes);
   }
 }
 
@@ -151,13 +149,11 @@ async function isProtectionPaused(sessionId = null, existingStore = null) {
  * @param {object|null} [existingStore=null]
  * @returns {Promise<number>}
  */
-export async function getMaxReadBytes(sessionId = null, existingStore = null) {
+export async function getMaxReadBytes(sessionId = null, existingStore = null, cwd = process.cwd()) {
   try {
-    return await withStore(existingStore, (store) => store.getCutoff(sessionId));
+    return await withStore(existingStore, (store) => store.getCutoff(sessionId, cwd));
   } catch {
-    const parsed = parseNonNegativeInt(process.env.CONTEXT_MODE_MAX_READ_BYTES);
-    if (parsed !== null) return parsed;
-    return DEFAULT_MAX_READ_BYTES;
+    return loadConfig({ cwd, env: process.env, createGlobalIfMissing: false }).maxReadBytes ?? DEFAULT_MAX_READ_BYTES;
   }
 }
 
@@ -187,9 +183,11 @@ export async function getActiveExemptSummary(sessionId = null, existingStore = n
   }
 }
 
-export function getMaxLineRange(maxReadBytes = DEFAULT_MAX_READ_BYTES) {
-  const parsed = parsePositiveInt(process.env.CONTEXT_MODE_MAX_LINE_RANGE);
-  if (parsed !== null) return parsed;
+export function getMaxLineRange(maxReadBytes = DEFAULT_MAX_READ_BYTES, cwd = process.cwd()) {
+  const cfg = loadConfig({ cwd, env: process.env, createGlobalIfMissing: false });
+  if (cfg.maxLineRange !== null && cfg.maxLineRange !== undefined) {
+    return cfg.maxLineRange;
+  }
   if (maxReadBytes === 0) return 0;
   if (maxReadBytes <= LINEAR_LINE_RANGE_THRESHOLD) {
     return Math.max(MIN_DYNAMIC_LINE_RANGE, Math.round(maxReadBytes / 40));
@@ -331,7 +329,7 @@ function isBinaryFile(absPath, ext) {
 }
 
 export function resolveSharedSessionId(payload = {}) {
-  return (
+  const explicit =
     payload.rootConversationId ||
     payload.root_conversation_id ||
     payload.parentConversationId ||
@@ -342,9 +340,13 @@ export function resolveSharedSessionId(payload = {}) {
     payload.conversationId ||
     payload.conversation_id ||
     payload.sessionId ||
-    payload.session_id ||
-    "default"
-  );
+    payload.session_id;
+  if (explicit && String(explicit).trim().length > 0) {
+    return String(explicit).trim();
+  }
+  const wt = path.resolve(payload.cwd || process.cwd());
+  const hash = crypto.createHash("sha1").update(wt).digest("hex").slice(0, 12);
+  return `unscoped:${hash}`;
 }
 
 export function resolveAgentName(payload = {}) {
@@ -363,7 +365,7 @@ async function recordInterception({ sessionId, agent, cwd, toolName, path: targe
   try {
     await withStore(store, (activeStore) => {
       activeStore.recordEvent({
-        sessionId: sessionId || "default",
+        sessionId: sessionId || resolveSharedSessionId({ cwd }),
         worktree: cwd || process.cwd(),
         agent: agent || "antigravity",
         kind: "interception",
@@ -548,22 +550,23 @@ export function tryFastPathAllow(payload, env = process.env) {
     return true;
   }
 
-  // Tight line slice: getMaxLineRange(cutoff) is always >= 50 unless CONTEXT_MODE_MAX_LINE_RANGE overrides it
+  const cfg = loadConfig({ cwd, env, createGlobalIfMissing: false });
+
+  // Tight line slice: getMaxLineRange(cutoff) is always >= 50 unless maxLineRange overrides it
   const startLine = parseLineArg(args.StartLine ?? args.startLine) ?? 1;
   const endLine = parseLineArg(args.EndLine ?? args.endLine);
   if (endLine !== null) {
-    const envLineRange = parsePositiveInt(env.CONTEXT_MODE_MAX_LINE_RANGE);
-    const minPossibleLineRange = envLineRange ?? MIN_DYNAMIC_LINE_RANGE;
+    const minPossibleLineRange = cfg.maxLineRange ?? MIN_DYNAMIC_LINE_RANGE;
     if ((endLine - startLine) <= minPossibleLineRange) {
       return true;
     }
   }
 
   // Configurable source file allowlist: effective limit is at least sourceMaxBytes (excluding minified bundles)
-  const sourceMaxBytes = getSourceMaxBytes(env);
+  const sourceMaxBytes = getSourceMaxBytes(env, cwd);
   if (
     sourceMaxBytes !== null &&
-    isSourceCodeExtension(ext, env) &&
+    isSourceCodeExtension(ext, env, cwd) &&
     !isMinifiedSourceFile(absPath) &&
     stat.size <= sourceMaxBytes
   ) {
@@ -572,7 +575,7 @@ export function tryFastPathAllow(payload, env = process.env) {
 
   // If the SQLite DB does not exist yet, there cannot be any DB cutoff overrides
   if (!fs.existsSync(resolveDbPath(env))) {
-    const fallbackCutoff = parseNonNegativeInt(env.CONTEXT_MODE_MAX_READ_BYTES) ?? DEFAULT_MAX_READ_BYTES;
+    const fallbackCutoff = cfg.maxReadBytes ?? DEFAULT_MAX_READ_BYTES;
     if (fallbackCutoff === 0 || stat.size <= fallbackCutoff) {
       return true;
     }
@@ -604,8 +607,8 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
   }
 
   try {
-    const maxReadBytes = await getMaxReadBytes(sessionId, activeStore);
-    const maxLineRange = getMaxLineRange(maxReadBytes);
+    const maxReadBytes = await getMaxReadBytes(sessionId, activeStore, cwd);
+    const maxLineRange = getMaxLineRange(maxReadBytes, cwd);
     const exemptExtensions = await getExemptExtensions(sessionId, activeStore);
 
     for (const seg of splitShellSegments(cleanCmd)) {
@@ -788,7 +791,7 @@ async function main() {
   const { ContextModeStore, resolveFilePath } = await loadStoreModule();
   let store = null;
   try {
-    store = new ContextModeStore();
+    store = new ContextModeStore({ cwd });
   } catch {
     store = null;
   }
@@ -806,7 +809,7 @@ async function main() {
       const filePath = cleanFilePath(rawFilePath);
       const startLine = parseLineArg(args.StartLine ?? args.startLine) ?? 1;
       const endLine = parseLineArg(args.EndLine ?? args.endLine);
-      const maxReadBytes = await getMaxReadBytes(sessionId, store);
+      const maxReadBytes = await getMaxReadBytes(sessionId, store, cwd);
 
       if (filePath) {
         const absPath = path.isAbsolute(filePath) ? filePath : path.resolve(cwd, filePath);
@@ -825,8 +828,8 @@ async function main() {
             }
 
             const stat = fs.statSync(absPath);
-            const effectiveMaxReadBytes = resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext });
-            const effectiveMaxLineRange = getMaxLineRange(effectiveMaxReadBytes);
+            const effectiveMaxReadBytes = resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext, cwd });
+            const effectiveMaxLineRange = getMaxLineRange(effectiveMaxReadBytes, cwd);
 
             const isLargeFile = effectiveMaxReadBytes > 0 && stat.size > effectiveMaxReadBytes;
             const isWideRange =
@@ -838,7 +841,7 @@ async function main() {
                 effectiveMaxLineRange > 0
                   ? ` or read only the needed lines with StartLine/EndLine (<= ${effectiveMaxLineRange} lines).`
                   : "";
-              const maxAutoIndexBytes = await getMaxAutoIndexBytes(sessionId, store);
+              const maxAutoIndexBytes = await getMaxAutoIndexBytes(sessionId, store, cwd);
               const targetPath = resolveFilePath(absPath, cwd) || filePath;
 
               let isAutoIndexed = false;

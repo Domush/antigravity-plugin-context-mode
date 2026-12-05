@@ -27,11 +27,12 @@ async function main() {
     }
   } catch {}
 
+  const cwd = payload.cwd || process.cwd();
   const sessionId = resolveSharedSessionId(payload);
 
   try {
-    const store = new ContextModeStore();
-    const cutoff = store.getCutoff(sessionId);
+    const store = new ContextModeStore({ cwd });
+    const cutoff = store.getCutoff(sessionId, cwd);
     const exemptCats = store.getExemptCategories(sessionId);
     const exemptExts = store.getExemptExtensions(sessionId);
     const customExts = store.getCustomExemptExtensions(sessionId);

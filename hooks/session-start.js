@@ -41,7 +41,8 @@ export function buildStatusMessage({
   const lines = [
     header,
     `• Read cutoff: ${cutoffFormatted}`,
-    `• Exempt file types: ${exemptSummary || "None"}`
+    `• Exempt file types: ${exemptSummary || "None"}`,
+    `• Search tip: ctx_search defaults to pre-indexed content in the active project; pass path (e.g. "." or ["src", "lib"]) to auto-index unindexed files on disk`
   ];
 
   return lines.join("\n");
@@ -56,6 +57,7 @@ async function main() {
     }
   } catch {}
 
+  const cwd = payload.cwd || process.cwd();
   const sessionId = resolveSharedSessionId(payload);
   let cutoff = 8192;
   let exemptCats = [];
@@ -63,9 +65,10 @@ async function main() {
   let customExts = [];
 
   try {
-    const store = new ContextModeStore();
+    const store = new ContextModeStore({ cwd });
     store.clearSessionOverrides();
-    cutoff = store.getCutoff(sessionId);
+    store.pruneDatabase({ cwd, runVacuum: true });
+    cutoff = store.getCutoff(sessionId, cwd);
     exemptCats = store.getExemptCategories(sessionId);
     exemptExts = store.getExemptExtensions(sessionId);
     customExts = store.getCustomExemptExtensions(sessionId);

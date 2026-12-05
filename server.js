@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import path from "node:path";
+import crypto from "node:crypto";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { ContextModeStore } from "./lib/store.js";
@@ -17,21 +18,25 @@ if (cliResult.handled) {
 
 const store = new ContextModeStore();
 let currentCwd = process.cwd();
-let currentSessionId =
-  process.env.ANTIGRAVITY_CONVERSATION_ID ||
-  process.env.CONVERSATION_ID ||
-  "default";
+const EPHEMERAL_SESSION_ID = `mcp:${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
+
+function resolveEnvSessionId() {
+  const candidates = [
+    process.env.ANTIGRAVITY_ROOT_CONVERSATION_ID,
+    process.env.ANTIGRAVITY_PARENT_CONVERSATION_ID,
+    process.env.ANTIGRAVITY_CONVERSATION_ID,
+    process.env.CONVERSATION_ID
+  ];
+  return candidates.find((c) => typeof c === "string" && c.trim().length > 0)?.trim() || null;
+}
+
+let currentSessionId = resolveEnvSessionId();
 
 const tools = createTools({
   store,
   getCwd: () => currentCwd,
-  getSessionId: () =>
-    process.env.ANTIGRAVITY_ROOT_CONVERSATION_ID ||
-    process.env.ANTIGRAVITY_PARENT_CONVERSATION_ID ||
-    process.env.ANTIGRAVITY_CONVERSATION_ID ||
-    process.env.CONVERSATION_ID ||
-    currentSessionId ||
-    "default"
+  getSessionId: () => resolveEnvSessionId() || currentSessionId || EPHEMERAL_SESSION_ID,
+  hasHostSessionId: () => Boolean(resolveEnvSessionId() || currentSessionId)
 });
 
 const TOOL_DEFINITIONS = [
@@ -74,19 +79,29 @@ const TOOL_DEFINITIONS = [
   {
     name: "ctx_search",
     description:
-      "Search the local SQLite FTS5 database across indexed logs, files, tool outputs, and documentation using BM25 + Trigram RRF. If path is a file, directory, or URL, it is automatically indexed Just-In-Time if unindexed or modified.",
+      "Search the local SQLite FTS5 database across indexed logs, files, tool outputs, and documentation using BM25 + Trigram RRF. Omitting path searches only pre-indexed content in the active project (worktree). Pass path (a file, directory, URL, or array of paths) to auto-index unindexed or modified files Just-In-Time.",
     inputSchema: {
       type: "object",
       properties: {
         queries: { type: "array", items: { type: "string" }, description: "Search queries or tokens to match" },
         path: {
-          type: "string",
-          description: "Path to a file, directory, or URL to search (auto-indexed Just-In-Time if unindexed or changed). Omit to search active session."
+          oneOf: [
+            { type: "string" },
+            { type: "array", items: { type: "string" } }
+          ],
+          description:
+            "File, directory, URL, or array of paths to search and auto-index Just-In-Time (required to index unindexed files on disk). Omit to search only pre-indexed content."
+        },
+        depth: {
+          type: "integer",
+          description:
+            "Directory scan depth (default 2; max 2 for project/drive root, up to 5 for explicit subdirectories)."
         },
         scope: {
           type: "string",
-          enum: ["session", "worktree", "all"],
-          description: "Search scope when path is omitted (default: session)"
+          enum: ["worktree", "session", "all"],
+          description:
+            "Search scope when path is omitted (default: worktree). Use 'session' for current conversation only, or 'all' to search across all indexed projects."
         },
         limit: { type: "integer", description: "Max number of snippets to return (default 5)" },
         offset: { type: "integer", description: "Offset for pagination" },

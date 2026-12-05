@@ -8,8 +8,8 @@ When `context-mode` is active, agents MUST adhere to context budgeting laws whil
    - Files or command outputs within the active cutoff limit can always be read directly.
 
 2. **Intra-File & Directory Searches (Prioritize `ctx_search`)**:
-   - **Always prioritize `ctx_search(queries: [...], path: "path/to/target")`** whenever you need to search for specific functions, symbols, error patterns, or text inside any file or directory. Be efficient: Use narrow searches, don't search an entire path if you only need to search specific files within that path.
-   - `ctx_search` automatically indexes and updates files Just-In-Time based on file modification timestamps—you do NOT need to read files into context first or run any manual indexing.
+   - **Always prioritize `ctx_search(queries: [...], path: "path/to/target")`** whenever you need to search for specific functions, symbols, error patterns, or text inside any file or directory (`path` accepts a single path or an array of paths). Be efficient: Use narrow searches, don't search an entire path if you only need to search specific files within that path.
+   - Omitting `path` searches only pre-indexed content in the active project (`scope: "worktree"`). Pass `path` (e.g. `"."` or `["src", "lib"]`) whenever you need `ctx_search` to auto-index unindexed or modified files on disk—you do NOT need to read files into context first or run any manual indexing.
    - **Log & Chronological Files**: When searching logs, traces, or events, pass `reverse: true` (e.g. `ctx_search(queries: ["error"], path: "Logs/app.log", reverse: true)`) to inspect the newest lines and most recent errors at the tail of the file first.
    - **Line Slices**: Read files directly with `StartLine` and `EndLine` only when you already know the specific lines needed (within the active line limit).
    - **Script Filtering**: Or inspect/filter with short scripts via `ctx_execute`.

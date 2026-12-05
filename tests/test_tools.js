@@ -89,9 +89,14 @@ test("Tools suite - ctx_execute, ctx_search (JIT indexing), ctx_stats", async ()
     const statsRes = await tools.ctx_stats();
     assert.ok(statsRes.report.includes("Antigravity context-mode stats"));
     assert.ok(statsRes.report.includes("Active Read Cutoff:"));
+    assert.ok(statsRes.report.includes("Preview Limit:"));
+    assert.ok(statsRes.report.includes("Directory Scan Cap:"));
+    assert.ok(statsRes.report.includes("Database Size:"));
     assert.ok(statsRes.report.includes("Exempt Categories:"));
     assert.ok(statsRes.stats.calls >= 1);
     assert.equal(statsRes.stats.activeCutoffBytes, 8192);
+    assert.equal(statsRes.stats.previewLimitBytes, 4096);
+    assert.equal(statsRes.stats.respectGitignore, true);
     assert.ok(statsRes.stats.exemptCategories.includes("images"));
     assert.ok(statsRes.stats.exemptExtensions.includes(".png"));
     assert.ok(statsRes.stats.exemptExtensions.includes(".pdf"));

@@ -179,7 +179,7 @@ test("formatToolResultMarkdown - ctx_search 0-hit vs populated hits", () => {
       "## ctx_search",
       "",
       "- **Queries:** `missing`",
-      "- **Scope / Path:** session",
+      "- **Scope / Path:** worktree",
       "- **Order:** relevance (`reverse: false`)",
       "- **Matches:** 0 of 0 (offset 0)",
       "",
@@ -228,6 +228,19 @@ test("formatToolResultMarkdown - ctx_search 0-hit vs populated hits", () => {
   assert.ok(hitsMd.includes("### 2. `notes.unknown` (lines 1-1, ord 0)"));
   assert.ok(hitsMd.includes("- **Context:** `Fallback Title` | **RRF Score:** 0.015 | **Matches:** 1"));
   assert.ok(hitsMd.endsWith("_Empty snippet._"));
+
+  const multiMd = formatToolResultMarkdown("ctx_search", {
+    queries: ["token"],
+    path: [".", "../other"],
+    skippedDirs: ["src/deep/nested"],
+    reverse: false,
+    totalMatches: 0,
+    returned: 0,
+    offset: 0,
+    hits: []
+  });
+  assert.ok(multiMd.includes("- **Scope / Path:** `.`, `../other`"));
+  assert.ok(multiMd.includes("- **Skipped Subdirectories (beyond depth limit):** `src/deep/nested`"));
 });
 
 test("formatToolResultMarkdown - ctx_resume event rawBytes calculation and session tables", () => {

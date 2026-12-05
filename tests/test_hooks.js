@@ -673,6 +673,7 @@ test("PreToolUse hook - auto-indexes read_file over cutoff with workspace-relati
     const searchRes = store.search({
       queries: ["supercluster-beta"],
       path: "large_data.json",
+      worktree: testDir,
       sessionId: testConvId
     });
     assert.ok(searchRes.hits.length >= 1);

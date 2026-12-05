@@ -10,9 +10,14 @@ async function withMcpServer(fn) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-mcp-"));
   const tmpDbPath = path.join(tmpDir, "mcp-test.db");
   const serverPath = path.resolve("server.js");
+  const childEnv = { ...process.env, CONTEXT_MODE_DB_PATH: tmpDbPath };
+  delete childEnv.ANTIGRAVITY_ROOT_CONVERSATION_ID;
+  delete childEnv.ANTIGRAVITY_PARENT_CONVERSATION_ID;
+  delete childEnv.ANTIGRAVITY_CONVERSATION_ID;
+  delete childEnv.CONVERSATION_ID;
   const child = spawn(process.execPath, [serverPath], {
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, CONTEXT_MODE_DB_PATH: tmpDbPath }
+    env: childEnv
   });
 
   const rl = readline.createInterface({
@@ -254,6 +259,56 @@ test("MCP Server - JSON-RPC stdio handshake, tools/call (ctx_doctor, ctx_execute
     const zeroMd = zeroSearchRes.result.content[0].text;
     assert.ok(zeroMd.includes("- **Matches:** 0 of 0 (offset 0)"));
     assert.ok(zeroMd.includes("_No matching results found._"));
+
+    // 7. tools/call -> ctx_search with array path across two directories
+    const multiA = path.join(tmpDir, "multi-a");
+    const multiB = path.join(tmpDir, "multi-b");
+    fs.mkdirSync(multiA, { recursive: true });
+    fs.mkdirSync(multiB, { recursive: true });
+    fs.writeFileSync(path.join(multiA, "a.txt"), "MULTI_ARRAY_ALPHA_111", "utf8");
+    fs.writeFileSync(path.join(multiB, "b.txt"), "MULTI_ARRAY_BETA_222", "utf8");
+
+    send({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: {
+        name: "ctx_search",
+        arguments: {
+          queries: ["MULTI_ARRAY_ALPHA_111", "MULTI_ARRAY_BETA_222"],
+          path: ["multi-a", "multi-b"]
+        }
+      }
+    });
+    const multiRes = await waitForResponse(7);
+    assert.equal(multiRes.result.isError, false);
+    const multiMd = multiRes.result.content[0].text;
+    assert.ok(multiMd.includes("- **Matches:** 2 of 2"), `Unexpected multi-path output:\n${multiMd}`);
+    assert.ok(multiMd.includes("multi-a/a.txt"));
+    assert.ok(multiMd.includes("multi-b/b.txt"));
+  });
+});
+
+test("MCP Server - ephemeral session ID warning when host omits sessionId", async () => {
+  await withMcpServer(async ({ tmpDir, send, waitForResponse }) => {
+    send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2024-11-05", rootPath: tmpDir }
+    });
+    await waitForResponse(1);
+
+    send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "ctx_doctor", arguments: {} }
+    });
+    const docRes = await waitForResponse(2);
+    assert.equal(docRes.result.isError, false);
+    const docMd = docRes.result.content[0].text;
+    assert.ok(docMd.includes("ephemeral session ID"), `Expected ephemeral session ID warning in:\n${docMd}`);
   });
 });
 

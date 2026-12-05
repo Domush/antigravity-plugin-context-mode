@@ -22,58 +22,57 @@
       background: rgba(255, 255, 255, 0.12);
       border-radius: 4px;
     }
-    .spinning {
-      animation: spin 0.8s linear infinite;
-    }
-    @keyframes spin {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
-    }
   </style>
 </head>
-<body class="p-3 sm:p-5 select-none custom-scrollbar">
+<body class="p-2.5 sm:p-4 select-none custom-scrollbar">
 
   <!-- Main Container Card -->
-  <div class="max-w-4xl mx-auto bg-[#131522] border border-white/[0.08] rounded-2xl p-4 sm:p-6 shadow-2xl space-y-4">
+  <div class="max-w-4xl mx-auto bg-[#131522] border border-white/[0.08] rounded-2xl p-3.5 sm:p-5 shadow-2xl space-y-3">
     
     <!-- Top Header -->
-    <div class="flex items-center justify-between pb-4 border-b border-white/[0.08] flex-wrap gap-3">
-      <div class="flex items-center gap-3.5">
-        <div class="w-11 h-11 rounded-xl bg-indigo-500/10 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shadow-[0_0_18px_rgba(99,102,241,0.3)]">
-          <svg class="w-5 h-5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-          </svg>
-        </div>
-        <div>
-          <div class="flex items-center gap-2.5 flex-wrap">
-            <h1 class="text-base sm:text-lg font-bold text-white tracking-tight">Antigravity Context Mode</h1>
-            <button id="toggle-active-btn" onclick="toggleActiveState()" 
-                    class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" 
-                    title="Context Mode is active — click to pause">
-              <span id="active-dot" class="w-1.5 h-1.5 rounded-full bg-[#00e599]"></span>
-              <span id="active-text">Active</span>
-            </button>
+    <div class="pb-3 border-b border-white/[0.08] space-y-2.5">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shadow-[0_0_14px_rgba(99,102,241,0.25)] flex-shrink-0">
+            <svg class="w-4 h-4 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            </svg>
           </div>
-          <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5">Saves token usage &amp; prevents context bloat — keeping LLMs smart, focused &amp; less forgetful</p>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 class="text-sm sm:text-base font-bold text-white tracking-tight">Antigravity Context Mode</h1>
+              <button id="toggle-active-btn" onclick="toggleActiveState()" 
+                      class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1 transition cursor-pointer select-none" 
+                      title="Context Mode is active — click to pause">
+                <span id="active-dot" class="w-1.5 h-1.5 rounded-full bg-[#00e599]"></span>
+                <span id="active-text">Active</span>
+              </button>
+            </div>
+            <p class="text-[11px] text-slate-400 truncate">Prevents context bloat &amp; keeps agents focused</p>
+          </div>
         </div>
+
+        <!-- Version Badge (Upper Right) -->
+        <span id="dashboard-version" class="text-[10px] font-mono font-medium text-slate-400 bg-white/[0.04] border border-white/10 px-2 py-0.5 rounded-md select-none flex-shrink-0" title="Current Context Mode Version">--</span>
       </div>
-      
-      <div class="flex items-center gap-2 flex-wrap">
+
+      <!-- Controls Strip -->
+      <div class="flex items-center justify-between gap-2 flex-wrap">
         <!-- Scope Toggle (3-way) -->
         <div class="flex bg-black/40 border border-white/10 rounded-lg p-0.5 text-[11px] font-mono">
-          <button id="scope-conv-btn" onclick="setScope('conversation')" class="px-2 py-1 rounded bg-indigo-600 text-white font-semibold transition" title="Active conversation metrics">
+          <button id="scope-conv-btn" onclick="setScope('conversation')" class="px-2 py-0.5 rounded bg-indigo-600 text-white font-semibold transition" title="Active conversation metrics">
             Conversation
           </button>
-          <button id="scope-app-btn" onclick="setScope('app')" class="px-2 py-1 rounded text-slate-400 hover:text-white transition" title="Current app session (since restart)">
+          <button id="scope-app-btn" onclick="setScope('app')" class="px-2 py-0.5 rounded text-slate-400 hover:text-white transition" title="Current app session (since restart)">
             Session
           </button>
-          <button id="scope-lifetime-btn" onclick="setScope('lifetime')" class="px-2 py-1 rounded text-slate-400 hover:text-white transition" title="All-time cumulative metrics">
+          <button id="scope-lifetime-btn" onclick="setScope('lifetime')" class="px-2 py-0.5 rounded text-slate-400 hover:text-white transition" title="All-time cumulative metrics">
             Lifetime
           </button>
         </div>
 
         <!-- Cutoff Dropdown -->
-        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-[11px] text-slate-400 font-mono">
+        <div class="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/[0.04] border border-white/10 text-[11px] text-slate-400 font-mono">
           <span id="cutoff-scope-label">Cutoff:</span>
           <select id="cutoff-select" onchange="changeCutoff(this.value)" class="bg-[#181a28] text-indigo-300 font-semibold rounded px-1.5 py-0.5 border border-white/10 focus:outline-none focus:border-indigo-500 cursor-pointer">
             <option value="2048">2 KB</option>
@@ -85,100 +84,51 @@
             <option value="0">none</option>
           </select>
         </div>
-
-        <!-- Auto-Index Dropdown -->
-        <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-[11px] text-slate-400 font-mono" title="Max file size automatically indexed on block">
-          <span id="auto-index-scope-label">Auto-Index:</span>
-          <select id="auto-index-select" onchange="changeAutoIndexLimit(this.value)" class="bg-[#181a28] text-emerald-300 font-semibold rounded px-1.5 py-0.5 border border-white/10 focus:outline-none focus:border-emerald-500 cursor-pointer">
-            <option value="1048576">1 MB</option>
-            <option value="5242880">5 MB</option>
-            <option value="10485760">10 MB</option>
-            <option value="52428800">50 MB</option>
-            <option value="104857600">100 MB</option>
-            <option value="0">Off</option>
-          </select>
-        </div>
-
-        <!-- Version Badge (dynamically populated) -->
-        <span id="dashboard-version" class="text-[10px] font-mono font-medium text-slate-400 bg-white/[0.04] border border-white/10 px-2 py-1 rounded-lg select-none" title="Current Context Mode Version">--</span>
-        
-        <button id="refresh-btn" onclick="refreshData(true)" class="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white transition flex items-center justify-center" title="Refresh Telemetry">
-          <svg id="refresh-icon" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
-        </button>
       </div>
     </div>
 
-    <!-- Status Banner -->
-    <div id="telemetry-banner" class="flex justify-between items-center text-[10px] text-slate-400 font-mono px-1">
-      <span id="telemetry-source" class="flex items-center gap-1.5">
-        Showing stats for: <span class="font-semibold text-slate-200">CONVERSATION</span>
-      </span>
-      <span id="last-updated-text">Updating...</span>
-    </div>
-
-    <!-- Dual-color Context Savings Progress Bar -->
-    <div class="space-y-1.5 px-1" title="Context Savings: Kept out of context (Green) vs Returned to context (Rose)">
-      <div class="flex justify-between items-center text-xs">
-        <span class="text-slate-400 font-medium">Context Saved</span>
-        <span id="comparison-badge" class="font-mono font-bold text-[#00e599]">--% saved</span>
+    <!-- Compact Telemetry & Savings Card -->
+    <div class="p-3 rounded-xl bg-[#181a28] border border-white/[0.07] space-y-2.5">
+      <!-- Scope / Timestamp + Savings Bar -->
+      <div class="space-y-1.5" title="Context Savings: Kept out of context (Green) vs Returned to context (Rose)">
+        <div class="flex justify-between items-center gap-2 text-[11px]">
+          <span id="telemetry-source" class="text-slate-400 font-mono truncate">CONVERSATION</span>
+          <div class="flex items-center gap-2 flex-shrink-0 font-mono">
+            <span id="last-updated-text" class="text-[10px] text-slate-500">Updating...</span>
+            <span id="comparison-badge" class="font-bold text-[#00e599]">--% saved</span>
+          </div>
+        </div>
+        <div class="w-full h-1.5 rounded-full bg-[#23273c] overflow-hidden flex">
+          <div id="bar-saved-fill" class="h-full bg-[#00e599] transition-all duration-500" style="width: 0%;" title="Kept out of context"></div>
+          <div id="bar-used-fill" class="h-full bg-[#f43f5e] transition-all duration-500" style="width: 0%;" title="Returned to context"></div>
+        </div>
       </div>
-      <div class="w-full h-2 rounded-full bg-[#23273c] overflow-hidden flex">
-        <div id="bar-saved-fill" class="h-full bg-[#00e599] transition-all duration-500" style="width: 0%;" title="Kept out of context"></div>
-        <div id="bar-used-fill" class="h-full bg-[#f43f5e] transition-all duration-500" style="width: 0%;" title="Returned to context"></div>
-      </div>
-    </div>
 
-    <!-- Combined Performance Metrics Card (Reformatted Key-Value Rows) -->
-    <div class="p-3.5 sm:p-4 rounded-xl bg-[#181a28] border border-white/[0.07]">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
-        <!-- Metric 1: Reduction Rate -->
-        <div class="flex items-center justify-between gap-3 pb-3 md:pb-0 border-b md:border-b-0 border-white/[0.05]" title="Percentage of large files and command outputs kept out of context">
-          <div class="min-w-0">
-            <div class="text-xs font-semibold text-slate-200">Reduction Rate</div>
-            <div class="text-[11px] text-slate-400">Context window preserved</div>
-          </div>
-          <div class="text-right flex-shrink-0">
-            <span id="reduction-rate" class="text-xl font-extrabold text-[#00e599] font-mono tracking-tight">--%</span>
-            <span class="text-xs font-semibold text-[#00e599]/90 ml-1">saved</span>
-          </div>
+      <!-- Compact 3-Column Metrics Strip -->
+      <div class="grid grid-cols-3 divide-x divide-white/[0.06] pt-1 text-center">
+        <!-- Saved Tokens -->
+        <div class="px-2" title="Calculated tokens saved (~4 bytes per token) by keeping large files and outputs out of context">
+          <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Saved Tokens</div>
+          <div id="tokens-preserved" class="text-base sm:text-lg font-extrabold text-[#818cf8] font-mono tracking-tight mt-0.5">~--</div>
+          <div class="text-[10px] text-slate-500 font-mono"><span id="kept-out-kb" class="text-slate-300">-- KB</span> kept out</div>
         </div>
 
-        <!-- Metric 2: Tokens Preserved -->
-        <div class="flex items-center justify-between gap-3 pb-3 md:pb-0 border-b md:border-b-0 border-white/[0.05]" title="Calculated tokens saved (~4 bytes per token) by keeping large files and outputs out of context">
-          <div class="min-w-0">
-            <div class="text-xs font-semibold text-slate-200">Tokens Preserved</div>
-            <div class="text-[11px] text-slate-400">Context reduced by <span id="kept-out-kb" class="font-medium text-slate-300">-- KB</span></div>
+        <!-- Data Filtered -->
+        <div class="px-2" title="Total raw data intercepted versus the compact slice actually returned into context">
+          <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Data Filtered</div>
+          <div class="text-xs sm:text-sm font-bold font-mono mt-1 flex items-center justify-center gap-1 flex-wrap">
+            <span id="total-raw" class="text-white">-- KB</span>
+            <span class="text-slate-500">→</span>
+            <span id="total-returned" class="text-cyan-400">-- B</span>
           </div>
-          <div class="text-right flex-shrink-0">
-            <span id="tokens-preserved" class="text-xl font-extrabold text-[#818cf8] font-mono tracking-tight">~--</span>
-          </div>
+          <div class="text-[10px] text-slate-500 font-mono mt-0.5">Raw → LLM</div>
         </div>
 
-        <!-- Metric 3: Data Filtered -->
-        <div class="flex items-center justify-between gap-3 pb-3 md:pb-0 border-b md:border-b-0 border-white/[0.05]" title="Total raw data intercepted versus the compact slice actually returned into context">
-          <div class="min-w-0">
-            <div class="text-xs font-semibold text-slate-200">Data Filtered</div>
-            <div class="text-[11px] text-slate-400">Raw intercepted → Context returned</div>
-          </div>
-          <div class="text-right flex-shrink-0 font-mono">
-            <span id="total-raw" class="text-sm font-bold text-white">-- KB</span>
-            <span class="text-slate-500 font-bold text-xs mx-0.5">→</span>
-            <span id="total-returned" class="text-sm font-bold text-cyan-400">-- B</span>
-          </div>
-        </div>
-
-        <!-- Metric 4: Search Index Chunks -->
-        <div class="flex items-center justify-between gap-3" title="Searchable content segments indexed locally so the model can retrieve exact details on demand">
-          <div class="min-w-0">
-            <div class="text-xs font-semibold text-slate-200">Search Index Chunks</div>
-            <div class="text-[11px] text-slate-400">Instant local search &amp; retrieval</div>
-          </div>
-          <div class="text-right flex-shrink-0 font-mono">
-            <span id="chunks-count" class="text-xl font-extrabold text-purple-400">--</span>
-            <span id="sources-count" class="text-xs text-slate-400 font-sans ml-1">in -- sources</span>
-          </div>
+        <!-- Search Index Chunks -->
+        <div class="px-2" title="Searchable content segments indexed locally so the model can retrieve exact details on demand">
+          <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Indexed</div>
+          <div id="chunks-count" class="text-base sm:text-lg font-extrabold text-purple-400 font-mono tracking-tight mt-0.5">--</div>
+          <div id="sources-count" class="text-[10px] text-slate-500 font-mono truncate">in -- sources</div>
         </div>
       </div>
     </div>
@@ -297,93 +247,111 @@
       <div id="search-results" class="space-y-2 max-h-48 overflow-y-auto pr-1 custom-scrollbar"></div>
     </div>
 
-    <!-- Recent Indexed Sources -->
-    <div class="p-4 sm:p-5 rounded-xl bg-[#181a28] border border-white/[0.07] space-y-3">
-      <div class="flex justify-between items-center text-xs">
-        <div class="flex items-center gap-2 font-bold text-slate-200">
-          <svg class="w-4 h-4 text-purple-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+    <!-- Collapsible Advanced Section (Recent Sources, Lifecycle Gates & Engine Health) -->
+    <details id="advanced-section" class="group rounded-xl bg-[#141624] border border-white/[0.07]">
+      <summary class="flex items-center justify-between px-4 py-3 cursor-pointer select-none list-none text-xs font-bold text-slate-200 hover:text-white transition">
+        <span class="flex items-center gap-2">
+          <svg class="w-3.5 h-3.5 text-slate-400 transition-transform duration-150 group-open:rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7" />
           </svg>
-          Recent Indexed Sources &amp; Interceptions
+          Advanced
+        </span>
+        <span class="text-[10px] font-mono font-normal text-slate-400">Sources, Lifecycle Gates &amp; Storage Health</span>
+      </summary>
+      <div class="px-3 pb-3 space-y-4 border-t border-white/[0.06] pt-3">
+        <!-- Recent Indexed Sources -->
+        <div class="p-4 sm:p-5 rounded-xl bg-[#181a28] border border-white/[0.07] space-y-3">
+          <div class="flex justify-between items-center text-xs">
+            <div class="flex items-center gap-2 font-bold text-slate-200">
+              <svg class="w-4 h-4 text-purple-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+              Recent Indexed Sources &amp; Interceptions
+            </div>
+            <button id="purge-btn" onclick="handlePurgeClick()" title="Clear indexed sources and events for current conversation" class="text-[11px] px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition">
+              Clear Conversation
+            </button>
+          </div>
+          <div id="sources-list" class="space-y-1.5 max-h-36 overflow-y-auto font-mono text-[11px] custom-scrollbar">
+            <div class="text-slate-500 italic">Loading sources...</div>
+          </div>
         </div>
-        <button id="purge-btn" onclick="handlePurgeClick()" class="text-[11px] px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition">
-          Purge Session
-        </button>
-      </div>
-      <div id="sources-list" class="space-y-1.5 max-h-36 overflow-y-auto font-mono text-[11px] custom-scrollbar">
-        <div class="text-slate-500 italic">Loading sources...</div>
-      </div>
-    </div>
 
-    <!-- Combined Lifecycle Gates & Engine Health Card -->
-    <div class="p-3.5 sm:p-4 rounded-xl bg-[#181a28] border border-white/[0.07] space-y-4">
-      <!-- Section 1: Active Lifecycle Gates -->
-      <div>
-        <div class="flex items-center gap-2 text-xs font-bold text-slate-200">
-          <svg class="w-4 h-4 text-emerald-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          Active Lifecycle Gates
-        </div>
-        <div class="mt-2.5 space-y-2 text-[11px]">
-          <div class="flex items-start gap-2" title="Prevents huge files from overflowing the LLM context window by requiring line ranges or targeted searches">
-            <span class="text-emerald-400 font-bold leading-none mt-0.5">✓</span>
-            <div class="leading-relaxed">
-              <strong class="font-mono text-slate-200 font-semibold">PreToolUse (read_file):</strong> 
-              <span id="gate-read-cutoff" class="text-slate-400">Blocks files &gt;8 KB un-paged; requires line slices (&le;200 lines)</span>
+        <!-- Combined Lifecycle Gates & Engine Health Card -->
+        <div class="p-3.5 sm:p-4 rounded-xl bg-[#181a28] border border-white/[0.07] space-y-4">
+          <!-- Section 1: Active Lifecycle Gates -->
+          <div>
+            <div class="flex items-center gap-2 text-xs font-bold text-slate-200">
+              <svg class="w-4 h-4 text-emerald-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              Active Lifecycle Gates
+            </div>
+            <div class="mt-2.5 space-y-2 text-[11px]">
+              <div class="flex items-start gap-2" title="Prevents huge files from overflowing the LLM context window by requiring line ranges or targeted searches">
+                <span class="text-emerald-400 font-bold leading-none mt-0.5">✓</span>
+                <div class="leading-relaxed">
+                  <strong class="font-mono text-slate-200 font-semibold">PreToolUse (read_file):</strong> 
+                  <span id="gate-read-cutoff" class="text-slate-400">Blocks files &gt;8 KB un-paged; requires line slices (&le;200 lines)</span>
+                </div>
+              </div>
+              <div class="flex items-start gap-2" title="Automatically indexes oversized files into SQLite FTS5 upon interception, eliminating manual indexing turns">
+                <span class="text-emerald-400 font-bold leading-none mt-0.5">✓</span>
+                <div class="leading-relaxed">
+                  <strong class="font-mono text-slate-200 font-semibold">Auto-Indexing:</strong> 
+                  <span id="gate-auto-index" class="text-slate-400">Auto-indexes blocked files &le;250 KB directly into Context Mode</span>
+                </div>
+              </div>
+              <div class="flex items-start gap-2" title="Prevents massive terminal command outputs from flooding the context window and causing model forgetfulness">
+                <span class="text-emerald-400 font-bold leading-none mt-0.5">✓</span>
+                <div class="leading-relaxed">
+                  <strong class="font-mono text-slate-200 font-semibold">PreToolUse (run_command):</strong> 
+                  <span class="text-slate-400">Intercepts unbounded command output (<code class="text-slate-300">cat</code>, <code class="text-slate-300">Get-Content</code>, <code class="text-slate-300">git diff</code>)</span>
+                </div>
+              </div>
+              <div class="flex items-start gap-2" title="Guides the AI to summarize and search data offline instead of dumping full files into context">
+                <span class="text-emerald-400 font-bold leading-none mt-0.5">✓</span>
+                <div class="leading-relaxed">
+                  <strong class="font-mono text-slate-200 font-semibold">SessionStart:</strong> 
+                  <span class="text-slate-400">Auto-injects guidance &amp; state recovery pointers</span>
+                </div>
+              </div>
             </div>
           </div>
-          <div class="flex items-start gap-2" title="Automatically indexes oversized files into SQLite FTS5 upon interception, eliminating manual indexing turns">
-            <span class="text-emerald-400 font-bold leading-none mt-0.5">✓</span>
-            <div class="leading-relaxed">
-              <strong class="font-mono text-slate-200 font-semibold">Auto-Indexing:</strong> 
-              <span id="gate-auto-index" class="text-slate-400">Auto-indexes blocked files &le;50 MB directly into Context Mode</span>
-            </div>
-          </div>
-          <div class="flex items-start gap-2" title="Prevents massive terminal command outputs from flooding the context window and causing model forgetfulness">
-            <span class="text-emerald-400 font-bold leading-none mt-0.5">✓</span>
-            <div class="leading-relaxed">
-              <strong class="font-mono text-slate-200 font-semibold">PreToolUse (run_command):</strong> 
-              <span class="text-slate-400">Intercepts unbounded command output (<code class="text-slate-300">cat</code>, <code class="text-slate-300">Get-Content</code>, <code class="text-slate-300">git diff</code>)</span>
-            </div>
-          </div>
-          <div class="flex items-start gap-2" title="Guides the AI to summarize and search data offline instead of dumping full files into context">
-            <span class="text-emerald-400 font-bold leading-none mt-0.5">✓</span>
-            <div class="leading-relaxed">
-              <strong class="font-mono text-slate-200 font-semibold">SessionStart:</strong> 
-              <span class="text-slate-400">Auto-injects guidance &amp; state recovery pointers</span>
-            </div>
-          </div>
-        </div>
-      </div>
 
-      <!-- Section 2: Engine & Storage Health -->
-      <div class="border-t border-white/[0.06] pt-3.5">
-        <div class="flex items-center justify-between mb-2.5">
-          <div class="flex items-center gap-2 text-xs font-bold text-slate-200">
-            <svg class="w-4 h-4 text-indigo-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
-            </svg>
-            Engine &amp; Storage Health
-          </div>
-          <span id="doctor-status" class="text-[11px] font-mono font-bold text-[#00e599]">HEALTHY</span>
-        </div>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <div class="p-2 rounded-lg bg-[#121420] border border-white/[0.05]" title="Local native SQLite database engine for instant background storage">
-            <div class="text-[9px] font-mono text-slate-500 uppercase tracking-wider font-semibold">STORAGE</div>
-            <div class="text-xs font-mono font-semibold text-slate-200 mt-0.5">SQLite (WAL)</div>
-          </div>
-          <div class="p-2 rounded-lg bg-[#121420] border border-white/[0.05]" title="Hybrid search combining full-text keywords with substring matching for pinpoint accuracy">
-            <div class="text-[9px] font-mono text-slate-500 uppercase tracking-wider font-semibold">SEARCH MODE</div>
-            <div class="text-xs font-mono font-semibold text-slate-200 mt-0.5">Hybrid (BM25 + Tri)</div>
-          </div>
-          <div class="p-2 rounded-lg bg-[#121420] border border-white/[0.05] col-span-2 sm:col-span-1" title="Maximum preview slice of command/script output returned into context; full output remains indexed offline and queryable via search">
-            <div class="text-[9px] font-mono text-slate-500 uppercase tracking-wider font-semibold">PREVIEW LIMIT</div>
-            <div id="sandbox-cap" class="text-xs font-mono font-semibold text-slate-200 mt-0.5">16 KB preview</div>
+          <!-- Section 2: Engine & Storage Health -->
+          <div class="border-t border-white/[0.06] pt-3.5">
+            <div class="flex items-center justify-between mb-2.5">
+              <div class="flex items-center gap-2 text-xs font-bold text-slate-200">
+                <svg class="w-4 h-4 text-indigo-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+                </svg>
+                Engine &amp; Storage Health
+              </div>
+              <span id="doctor-status" class="text-[11px] font-mono font-bold text-[#00e599]">HEALTHY</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div class="p-2 rounded-lg bg-[#121420] border border-white/[0.05]" title="Local native SQLite database engine for instant background storage">
+                <div class="text-[9px] font-mono text-slate-500 uppercase tracking-wider font-semibold">STORAGE</div>
+                <div class="text-xs font-mono font-semibold text-slate-200 mt-0.5">SQLite (WAL)</div>
+              </div>
+              <div class="p-2 rounded-lg bg-[#121420] border border-white/[0.05]" title="Current SQLite database size on disk vs configured maxDatabaseSizeMB ceiling">
+                <div class="text-[9px] font-mono text-slate-500 uppercase tracking-wider font-semibold">DB SIZE</div>
+                <div id="db-size-stat" class="text-xs font-mono font-semibold text-slate-200 mt-0.5">-- / 500 MB</div>
+              </div>
+              <div class="p-2 rounded-lg bg-[#121420] border border-white/[0.05]" title="Hybrid search combining full-text keywords with substring matching for pinpoint accuracy">
+                <div class="text-[9px] font-mono text-slate-500 uppercase tracking-wider font-semibold">SEARCH MODE</div>
+                <div class="text-xs font-mono font-semibold text-slate-200 mt-0.5">Hybrid (BM25 + Tri)</div>
+              </div>
+              <div class="p-2 rounded-lg bg-[#121420] border border-white/[0.05]" title="Maximum preview slice of ctx_execute output returned into context; full output remains indexed offline and queryable via ctx_search">
+                <div class="text-[9px] font-mono text-slate-500 uppercase tracking-wider font-semibold">PREVIEW LIMIT</div>
+                <div id="sandbox-cap" class="text-xs font-mono font-semibold text-slate-200 mt-0.5">4 KB preview</div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </details>
 
   </div>
 
@@ -434,7 +402,7 @@
       }
     }
 
-    function setScope(scope) {
+    function syncScopeUI(scope) {
       currentScope = scope;
       const convBtn = document.getElementById('scope-conv-btn');
       const appBtn = document.getElementById('scope-app-btn');
@@ -449,34 +417,36 @@
       if (appBtn) appBtn.className = scope === 'app' ? activeClass : inactiveClass;
       if (lifetimeBtn) lifetimeBtn.className = scope === 'lifetime' ? activeClass : inactiveClass;
 
-      if (scope === 'conversation') {
-        purgeBtn.innerText = 'Clear Conversation';
-        purgeBtn.title = 'Clear indexed sources and events for current conversation';
-        cutoffLabel.innerText = 'Cutoff:';
-      } else if (scope === 'app') {
-        purgeBtn.innerText = 'Clear Session';
-        purgeBtn.title = 'Clear indexed sources and events recorded since app restart';
-        cutoffLabel.innerText = 'Session Cutoff:';
-      } else {
-        purgeBtn.innerText = 'Reset Lifetime';
-        purgeBtn.title = 'Clear all stored sources, events, and metrics across all sessions';
-        cutoffLabel.innerText = 'Global Cutoff:';
+      if (purgeBtn) {
+        if (scope === 'conversation') {
+          purgeBtn.innerText = 'Clear Conversation';
+          purgeBtn.title = 'Clear indexed sources and events for current conversation';
+        } else if (scope === 'app') {
+          purgeBtn.innerText = 'Clear Session';
+          purgeBtn.title = 'Clear indexed sources and events recorded since app restart';
+        } else {
+          purgeBtn.innerText = 'Reset Lifetime';
+          purgeBtn.title = 'Clear all stored sources, events, and metrics across all sessions';
+        }
       }
 
-      const autoIndexLabel = document.getElementById('auto-index-scope-label');
-      if (autoIndexLabel) {
-        autoIndexLabel.innerText = scope === 'lifetime' ? 'Global Auto-Index:' : 'Auto-Index:';
+      if (cutoffLabel) {
+        cutoffLabel.innerText = scope === 'conversation' ? 'Cutoff:' : (scope === 'app' ? 'Session Cutoff:' : 'Global Cutoff:');
       }
 
       const scopeNote = document.getElementById('exempt-scope-note');
       if (scopeNote) {
         scopeNote.innerText = scope === 'conversation' ? 'Conversation' : (scope === 'app' ? 'Session' : 'Lifetime');
       }
+    }
+
+    function setScope(scope) {
+      syncScopeUI(scope);
 
       // Update dropdown selection based on active scope
       if (cachedStats) {
         updateCutoffDropdown(cachedStats);
-        updateAutoIndexDropdown(cachedStats);
+        updateAutoIndexGateText(cachedStats);
         updateExemptionsList(cachedStats);
       }
 
@@ -608,29 +578,15 @@
       }
     }
 
-    function updateAutoIndexDropdown(s) {
-      const autoIndexSelect = document.getElementById('auto-index-select');
-      if (!autoIndexSelect || !s) return;
-      let activeLimit = 52428800; // 50 MB default
+    function updateAutoIndexGateText(s) {
+      if (!s) return;
+      let activeLimit = 256000;
       if (currentScope === 'lifetime') {
-        activeLimit = s.globalMaxAutoIndexBytes !== undefined ? s.globalMaxAutoIndexBytes : 52428800;
+        activeLimit = s.globalMaxAutoIndexBytes !== undefined ? s.globalMaxAutoIndexBytes : 256000;
       } else if (currentScope === 'app') {
-        activeLimit = s.appMaxAutoIndexBytes !== undefined ? s.appMaxAutoIndexBytes : (s.globalMaxAutoIndexBytes || 52428800);
+        activeLimit = s.appMaxAutoIndexBytes !== undefined ? s.appMaxAutoIndexBytes : (s.globalMaxAutoIndexBytes || 256000);
       } else {
-        activeLimit = s.conversationMaxAutoIndexBytes !== undefined ? s.conversationMaxAutoIndexBytes : (s.maxAutoIndexBytes || 52428800);
-      }
-
-      const targetVal = String(activeLimit);
-      let matched = false;
-      for (const opt of autoIndexSelect.options) {
-        if (opt.value === targetVal) {
-          autoIndexSelect.value = targetVal;
-          matched = true;
-          break;
-        }
-      }
-      if (!matched) {
-        autoIndexSelect.value = targetVal === '0' ? '0' : '52428800';
+        activeLimit = s.conversationMaxAutoIndexBytes !== undefined ? s.conversationMaxAutoIndexBytes : (s.maxAutoIndexBytes || 256000);
       }
 
       const gateAutoIndex = document.getElementById('gate-auto-index');
@@ -640,52 +596,6 @@
         } else {
           gateAutoIndex.innerText = `Auto-indexes blocked files ≤${formatBytes(activeLimit)} directly into Context Mode`;
         }
-      }
-    }
-
-    async function changeAutoIndexLimit(newVal) {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        const convId = window.sidecar?.conversationId || params.get('conversationId') || '';
-        const limitBytes = newVal === '0' || newVal === 0 ? 0 : parseInt(newVal, 10);
-
-        // Optimistically update UI immediately
-        const autoIndexSelect = document.getElementById('auto-index-select');
-        if (autoIndexSelect) autoIndexSelect.value = String(limitBytes);
-        const gateAutoIndex = document.getElementById('gate-auto-index');
-        if (gateAutoIndex) {
-          if (limitBytes === 0) {
-            gateAutoIndex.innerText = 'Auto-indexing disabled (prompts manual index on block)';
-          } else {
-            gateAutoIndex.innerText = `Auto-indexes blocked files ≤${formatBytes(limitBytes)} directly into Context Mode`;
-          }
-        }
-        if (cachedStats) {
-          if (currentScope === 'lifetime') {
-            cachedStats.globalMaxAutoIndexBytes = limitBytes;
-            cachedStats.appMaxAutoIndexBytes = limitBytes;
-            cachedStats.conversationMaxAutoIndexBytes = limitBytes;
-            cachedStats.maxAutoIndexBytes = limitBytes;
-          } else if (currentScope === 'app') {
-            cachedStats.appMaxAutoIndexBytes = limitBytes;
-          } else {
-            cachedStats.conversationMaxAutoIndexBytes = limitBytes;
-            cachedStats.maxAutoIndexBytes = limitBytes;
-          }
-        }
-
-        const queryUrl = `/api/auto-index-limit?limit=${encodeURIComponent(limitBytes)}&scope=${encodeURIComponent(currentScope)}&conversationId=${encodeURIComponent(convId)}`;
-        const res = await apiFetch(queryUrl, { method: 'GET' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const respData = await res.json().catch(() => null);
-        if (respData && cachedStats) {
-          if (respData.globalMaxAutoIndexBytes !== undefined) cachedStats.globalMaxAutoIndexBytes = respData.globalMaxAutoIndexBytes;
-          if (respData.appMaxAutoIndexBytes !== undefined) cachedStats.appMaxAutoIndexBytes = respData.appMaxAutoIndexBytes;
-          if (respData.conversationMaxAutoIndexBytes !== undefined) cachedStats.conversationMaxAutoIndexBytes = respData.conversationMaxAutoIndexBytes;
-        }
-        refreshData(true);
-      } catch (err) {
-        console.error("Failed to update auto-index limit:", err);
       }
     }
 
@@ -883,10 +793,7 @@
       }
     }
 
-    async function refreshData(manual = false) {
-      const refreshIcon = document.getElementById('refresh-icon');
-      if (manual && refreshIcon) refreshIcon.classList.add('spinning');
-
+    async function refreshData() {
       try {
         const params = new URLSearchParams(window.location.search);
         const convId = window.sidecar?.conversationId || params.get('conversationId') || '';
@@ -899,7 +806,7 @@
 
         // Update cutoff dropdown and status
         updateCutoffDropdown(s);
-        updateAutoIndexDropdown(s);
+        updateAutoIndexGateText(s);
         updateExemptionsList(s);
         if (s.isPaused !== undefined) {
           updateActiveBadge(s.isPaused);
@@ -912,6 +819,11 @@
         if (s.sandboxCapBytes) {
           document.getElementById('sandbox-cap').innerText = formatBytes(s.sandboxCapBytes) + " preview";
         }
+        const dbSizeEl = document.getElementById('db-size-stat');
+        if (dbSizeEl && s.dbSizeBytes !== undefined) {
+          const capText = s.maxDatabaseSizeMB > 0 ? `${s.maxDatabaseSizeMB} MB` : 'Unlimited';
+          dbSizeEl.innerText = `${formatBytes(s.dbSizeBytes)} / ${capText}`;
+        }
 
         const totalRaw = Number(s.totalRawBytes || 0);
         const totalRet = Number(s.totalReturnedBytes || 0);
@@ -922,8 +834,7 @@
         const chunks = Number(s.chunksCount || 0);
         const sources = Number(s.sourcesCount || 0);
 
-        // Update top 4 cards
-        document.getElementById('reduction-rate').innerText = rateStr;
+        // Update top 3 metric columns
         document.getElementById('tokens-preserved').innerText = "~" + tokensPreserved.toLocaleString();
         document.getElementById('kept-out-kb').innerText = formatBytes(keptOut);
         document.getElementById('total-raw').innerText = formatBytes(totalRaw);
@@ -1007,7 +918,7 @@
           if (r.recentSources && r.recentSources.length > 0) {
             for (const src of r.recentSources) {
               items.push(`
-                <div onclick="inspectSource('${src.id}', '${encodeURIComponent(src.label)}')" 
+                <div onclick="inspectSource('${src.path || src.id}', '${encodeURIComponent(src.label)}')" 
                      class="p-2 rounded-lg bg-black/40 hover:bg-white/[0.06] border border-white/5 hover:border-indigo-500/40 flex justify-between items-center gap-3 cursor-pointer transition group" 
                      title="Click to view indexed chunks in Search Inspector: ${src.label}">
                   <div class="flex items-center gap-2 min-w-0 flex-1">
@@ -1035,7 +946,8 @@
 
         // Update timestamp & scope banner
         const now = new Date();
-        document.getElementById('last-updated-text').innerText = `Updated ${now.toLocaleTimeString()}`;
+        const lastUpdatedEl = document.getElementById('last-updated-text');
+        if (lastUpdatedEl) lastUpdatedEl.innerText = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         let scopeLabel = 'CONVERSATION';
         if (currentScope === 'app') {
           const bootStr = s.appStartTime ? new Date(s.appStartTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -1045,19 +957,18 @@
         } else if (convId) {
           scopeLabel = `CONVERSATION (${convId.slice(0, 8)}...)`;
         }
-        document.getElementById('telemetry-source').innerHTML = `
-          Showing stats for: <span class="font-semibold text-slate-200">${scopeLabel}</span>
-        `;
+        const telemetryEl = document.getElementById('telemetry-source');
+        if (telemetryEl) {
+          telemetryEl.innerHTML = `<span class="font-semibold text-slate-200">${scopeLabel}</span>`;
+        }
 
       } catch (err) {
         console.error("Telemetry refresh failed:", err);
-        document.getElementById('last-updated-text').innerText = `Error: ${err.message}`;
-        document.getElementById('telemetry-source').innerHTML = `
-          Showing stats for: <span class="text-rose-400 font-semibold">Disconnected</span>
-        `;
-      } finally {
-        if (refreshIcon) {
-          setTimeout(() => refreshIcon.classList.remove('spinning'), 400);
+        const lastUpdatedEl = document.getElementById('last-updated-text');
+        if (lastUpdatedEl) lastUpdatedEl.innerText = `Error: ${err.message}`;
+        const telemetryEl = document.getElementById('telemetry-source');
+        if (telemetryEl) {
+          telemetryEl.innerHTML = `<span class="text-rose-400 font-semibold">Disconnected</span>`;
         }
       }
     }
@@ -1152,7 +1063,8 @@
       }
     }
 
-    // Auto-refresh polling every 3 seconds
+    // Sync initial scope labels and auto-refresh polling every 3 seconds
+    syncScopeUI(currentScope);
     refreshData(true);
     setInterval(() => refreshData(false), 3000);
   </script>

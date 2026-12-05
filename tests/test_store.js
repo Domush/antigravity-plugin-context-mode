@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { ContextModeStore } from "../lib/store.js";
+import { ContextModeStore, normalizeWorktree } from "../lib/store.js";
 
 test("ContextModeStore - initialization, FTS5 schema, indexing, and RRF search", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-test-"));
@@ -42,6 +42,7 @@ test("ContextModeStore - initialization, FTS5 schema, indexing, and RRF search",
     // BM25 / RRF Search: Porter search
     const searchRes = store.search({
       queries: ["calculateOrbitalVelocity"],
+      worktree: tmpDir,
       sessionId: "session-1"
     });
     assert.ok(searchRes.hits.length >= 1);
@@ -50,6 +51,7 @@ test("ContextModeStore - initialization, FTS5 schema, indexing, and RRF search",
     // Trigram search: symbol substring
     const triRes = store.search({
       queries: ["6.67430e-11"],
+      worktree: tmpDir,
       sessionId: "session-1"
     });
     assert.ok(triRes.hits.length >= 1);
@@ -314,9 +316,18 @@ test("ContextModeStore - max auto-index bytes cascade and resolveFileSourceId", 
   try {
     const sid = "test-session-autoindex";
 
-    // 1. Default max auto-index bytes is 50 MB
-    assert.equal(store.getMaxAutoIndexBytes(sid), 50 * 1024 * 1024);
-    assert.equal(store.getMaxAutoIndexBytes(null), 50 * 1024 * 1024);
+    // 1. Default max auto-index bytes scales as 5x cutoff, clamped to [250 KB, 2 MB]
+    assert.equal(store.getMaxAutoIndexBytes(sid), 250 * 1024);
+    assert.equal(store.getMaxAutoIndexBytes(null), 250 * 1024);
+
+    // 1b. Scaling with session cutoff (64 KB -> 320 KB, 1 MB -> clamped to 2 MB, 0 -> clamped to 250 KB)
+    store.setCutoff(64 * 1024, sid);
+    assert.equal(store.getMaxAutoIndexBytes(sid), 5 * 64 * 1024);
+    store.setCutoff(1024 * 1024, sid);
+    assert.equal(store.getMaxAutoIndexBytes(sid), 2 * 1024 * 1024);
+    store.setCutoff(0, sid);
+    assert.equal(store.getMaxAutoIndexBytes(sid), 250 * 1024);
+    store.setCutoff(8192, sid);
 
     // 2. Set lifetime limit to 10 MB
     store.setMaxAutoIndexBytes(10 * 1024 * 1024, "all");
@@ -431,13 +442,39 @@ test("ContextModeStore - ensurePathIndexed and search with file and directory pa
     assert.ok(resDir.hits.length >= 1);
     assert.ok(resDir.hits[0].snippet.includes("superHelperToken"));
     assert.equal(resDir.hits[0].path, "src/helper.ts");
+
+    // 4. Search project root "." and "./" (must resolve to project root, not "/")
+    const rootSubDir = path.join(tmpDir, "docs", "nested");
+    fs.mkdirSync(rootSubDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(rootSubDir, "capability.md"),
+      "Permission Diff: No capability changes since installed version."
+    );
+
+    const resRootDot = store.search({
+      queries: ["Permission Diff", "No capability changes since installed version"],
+      path: ".",
+      sessionId: sid,
+      worktree: tmpDir
+    });
+    assert.ok(resRootDot.hits.length >= 1);
+    assert.equal(resRootDot.hits[0].path, "docs/nested/capability.md");
+
+    const resRootDotSlash = store.search({
+      queries: ["No capability changes since installed version"],
+      path: "./",
+      sessionId: "other-session-id",
+      worktree: tmpDir
+    });
+    assert.ok(resRootDotSlash.hits.length >= 1);
+    assert.equal(resRootDotSlash.hits[0].path, "docs/nested/capability.md");
   } finally {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test("ContextModeStore - automatic migration from schema v2 (id/source_id) to v3 (path)", () => {
+test("ContextModeStore - legacy schema reset to clean v5 schema (composite PK, chunks_tri worktree, incremental auto_vacuum)", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-migrate-"));
   const dbPath = path.join(tmpDir, "legacy_v2.db");
 
@@ -483,41 +520,198 @@ test("ContextModeStore - automatic migration from schema v2 (id/source_id) to v3
   `);
   rawDb.close();
 
-  // Now open with ContextModeStore which triggers schema upgrade
-  const store = new ContextModeStore({ dbPath });
+  // Now open with ContextModeStore which resets legacy schema cleanly to v5
+  const store = new ContextModeStore({ dbPath, cwd: tmpDir });
   try {
     store.open();
 
     const version = store.getMeta("schema_version");
-    assert.equal(version, "4");
+    assert.equal(version, "5");
 
-    // Check table info for sources and chunks
-    const sourceCols = store.db.prepare("PRAGMA table_info(sources)").all().map((c) => c.name);
-    assert.ok(sourceCols.includes("path"));
-    assert.equal(sourceCols.includes("id"), false);
+    const avRow = store.db.prepare("PRAGMA auto_vacuum").get();
+    assert.equal(avRow.auto_vacuum, 2);
 
-    const chunkCols = store.db.prepare("PRAGMA table_info(chunks)").all().map((c) => c.name);
-    assert.ok(chunkCols.includes("start_line"));
-    assert.ok(chunkCols.includes("context"));
+    const sourceInfo = store.db.prepare("PRAGMA table_info(sources)").all();
+    const pkCols = sourceInfo.filter((c) => c.pk > 0).map((c) => c.name);
+    assert.deepEqual(pkCols.sort(), ["path", "worktree"]);
 
-    // Verify index and search work on migrated database
+    const triCols = store.db.prepare("PRAGMA table_info(chunks_tri)").all().map((c) => c.name);
+    assert.ok(triCols.includes("worktree"));
+
+    // Verify index and search work on fresh v5 database
     store.indexContent({
       path: "migrated/file.js",
-      content: "export function migratedV3Function() { return 123; }",
+      worktree: tmpDir,
+      content: "export function migratedV5Function() { return 123; }",
       sessionId: "migrated-session"
     });
 
     const searchRes = store.search({
-      queries: ["migratedV3Function"],
+      queries: ["migratedV5Function"],
       path: "migrated/file.js",
+      worktree: tmpDir,
       sessionId: "migrated-session"
     });
 
     assert.ok(searchRes.hits.length >= 1);
     assert.equal(searchRes.hits[0].path, "migrated/file.js");
-    assert.ok(searchRes.hits[0].snippet.includes("migratedV3Function"));
+    assert.ok(searchRes.hits[0].snippet.includes("migratedV5Function"));
   } finally {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("ContextModeStore - project isolation, no README collision, multi-dir path array, and scope: all override", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-iso-"));
+  const dbPath = path.join(tmpRoot, "shared.db");
+  const projA = path.join(tmpRoot, "project-a");
+  const projB = path.join(tmpRoot, "project-b");
+  fs.mkdirSync(path.join(projA, "src"), { recursive: true });
+  fs.mkdirSync(path.join(projB, "src"), { recursive: true });
+
+  fs.writeFileSync(path.join(projA, "README.md"), "# Project Alpha\nAlphaUniqueToken_9911");
+  fs.writeFileSync(path.join(projB, "README.md"), "# Project Beta\nBetaUniqueToken_8822");
+  fs.writeFileSync(path.join(projA, "src", "app.js"), "export const alphaSub = 'alpha_trigram_xyz';");
+  fs.writeFileSync(path.join(projB, "src", "app.js"), "export const betaSub = 'beta_trigram_xyz';");
+
+  const store = new ContextModeStore({ dbPath, cwd: projA });
+  try {
+    // Index both projects via JIT search
+    const hitA = store.search({ queries: ["AlphaUniqueToken_9911"], path: "README.md", worktree: projA, sessionId: "sA" });
+    const hitB = store.search({ queries: ["BetaUniqueToken_8822"], path: "README.md", worktree: projB, sessionId: "sB" });
+    assert.equal(hitA.hits.length, 1);
+    assert.equal(hitB.hits.length, 1);
+
+    // Project A's README.md must still exist and not be overwritten by Project B's README.md
+    const recheckA = store.search({ queries: ["AlphaUniqueToken_9911"], worktree: projA, sessionId: "sA" });
+    assert.equal(recheckA.hits.length, 1);
+
+    // Pathless default (scope: worktree) in Project A must NOT return Project B (Porter or Trigram)
+    store.search({ queries: ["beta_trigram_xyz"], path: "src/", worktree: projB, sessionId: "sB" });
+    const leakCheck = store.search({ queries: ["beta_trigram_xyz"], worktree: projA, sessionId: "sA" });
+    assert.equal(leakCheck.hits.length, 0);
+
+    // Explicit scope: "all" searches across all indexed projects
+    const globalRes = store.search({ queries: ["BetaUniqueToken_8822"], scope: "all", worktree: projA, sessionId: "sA" });
+    assert.equal(globalRes.hits.length, 1);
+
+    // Multi-directory array path searches both projects explicitly without leaking into projA pathless searches
+    const multiRes = store.search({
+      queries: ["AlphaUniqueToken_9911", "beta_trigram_xyz"],
+      path: [".", "../project-b/src"],
+      worktree: projA,
+      sessionId: "sA"
+    });
+    assert.equal(multiRes.hits.length, 2);
+
+    const postMultiPathless = store.search({ queries: ["beta_trigram_xyz"], worktree: projA, sessionId: "sA" });
+    assert.equal(postMultiPathless.hits.length, 0);
+  } finally {
+    store.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("ContextModeStore - scan depth guards, dot/ignored dirs, maxScanBytes guard, and TTL pruning", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-guards-"));
+  const dbPath = path.join(tmpRoot, "guards.db");
+  const proj = path.join(tmpRoot, "repo");
+  fs.mkdirSync(path.join(proj, "a", "b", "c", "d"), { recursive: true });
+  fs.mkdirSync(path.join(proj, ".hidden"), { recursive: true });
+  fs.mkdirSync(path.join(proj, "Logs"), { recursive: true });
+
+  fs.writeFileSync(path.join(proj, "a", "b", "top.js"), "const SHALLOW_TOKEN = 1;");
+  fs.writeFileSync(path.join(proj, "a", "b", "c", "d", "deep.js"), "const DEEP_TOKEN_444 = 2;");
+  fs.writeFileSync(path.join(proj, ".hidden", "secret.txt"), "const DOT_DIR_TOKEN = 3;");
+  fs.writeFileSync(path.join(proj, "Logs", "app.log"), "const LOG_DIR_TOKEN = 4;");
+
+  const store = new ContextModeStore({ dbPath, cwd: proj });
+  try {
+    // 1. Default depth 2 finds top.js (depth 2) and skips deeper dir + dot/Logs dirs
+    const rootRes = store.search({
+      queries: ["SHALLOW_TOKEN", "DEEP_TOKEN_444", "DOT_DIR_TOKEN", "LOG_DIR_TOKEN"],
+      path: ".",
+      worktree: proj,
+      sessionId: "s1"
+    });
+    assert.equal(rootRes.hits.length, 1);
+    assert.equal(rootRes.hits[0].path, "a/b/top.js");
+    assert.ok(Array.isArray(rootRes.skippedDirs) && rootRes.skippedDirs.includes("a/b/c"));
+
+    // 2. Prohibits depth > 2 on project root
+    assert.throws(
+      () => store.search({ queries: ["DEEP_TOKEN_444"], path: ".", depth: 4, worktree: proj, sessionId: "s1" }),
+      /prohibited/i
+    );
+
+    // 3. Allows depth > 2 on explicit subdirectory
+    const subRes = store.search({
+      queries: ["DEEP_TOKEN_444"],
+      path: "a/b",
+      depth: 3,
+      worktree: proj,
+      sessionId: "s1"
+    });
+    assert.equal(subRes.hits.length, 1);
+    assert.equal(subRes.hits[0].path, "a/b/c/d/deep.js");
+
+    // 4. Explicitly passing dot dir or ignored dir searches it
+    const dotRes = store.search({ queries: ["DOT_DIR_TOKEN"], path: ".hidden", worktree: proj, sessionId: "s1" });
+    assert.equal(dotRes.hits.length, 1);
+    const logRes = store.search({ queries: ["LOG_DIR_TOKEN"], path: "Logs", worktree: proj, sessionId: "s1" });
+    assert.equal(logRes.hits.length, 1);
+
+    // 4b. Respects .gitignore rules unless explicitly targeted
+    fs.mkdirSync(path.join(proj, "storybook-static"), { recursive: true });
+    fs.writeFileSync(path.join(proj, ".gitignore"), "storybook-static/\n*.generated.js\n");
+    fs.writeFileSync(path.join(proj, "storybook-static", "bundle.js"), "const STORYBOOK_IGNORED_TOKEN = 5;");
+    fs.writeFileSync(path.join(proj, "schema.generated.js"), "const GEN_IGNORED_TOKEN = 6;");
+
+    const gitignoreRootRes = store.search({
+      queries: ["STORYBOOK_IGNORED_TOKEN", "GEN_IGNORED_TOKEN"],
+      path: ".",
+      worktree: proj,
+      sessionId: "s1"
+    });
+    assert.equal(gitignoreRootRes.hits.length, 0);
+
+    const explicitStorybookRes = store.search({
+      queries: ["STORYBOOK_IGNORED_TOKEN"],
+      path: "storybook-static",
+      worktree: proj,
+      sessionId: "s1"
+    });
+    assert.equal(explicitStorybookRes.hits.length, 1);
+
+    // 5. Pre-index maxScanBytes guard throws with subdirectory breakdown
+    const bigDir = path.join(proj, "bulk", "assets");
+    fs.mkdirSync(bigDir, { recursive: true });
+    fs.writeFileSync(path.join(bigDir, "chunk1.txt"), "A".repeat(120 * 1024));
+    fs.mkdirSync(path.join(proj, ".agents"), { recursive: true });
+    fs.writeFileSync(
+      path.join(proj, ".agents", "context-mode.json"),
+      JSON.stringify({ maxScanBytes: 50 * 1024 })
+    );
+    assert.throws(
+      () => store.search({ queries: ["anything"], path: "bulk", worktree: proj, sessionId: "s1" }),
+      /maxScanBytes/i
+    );
+
+    // 6. TTL pruning removes expired files, deleted files, expired outputs, and old events
+    const oldTs = Date.now() - 35 * 86400000;
+    const oldOutputTs = Date.now() - 65 * 86400000;
+    store.db.prepare("UPDATE sources SET accessed_ts = ? WHERE worktree = ? AND path = ?").run(oldTs, normalizeWorktree(proj), "a/b/top.js");
+    store.indexContent({ sessionId: "s1", worktree: proj, kind: "execution", path: "cmd://old", content: "old output" });
+    store.db.prepare("UPDATE sources SET accessed_ts = ? WHERE path = 'cmd://old'").run(oldOutputTs);
+    const oldEvIso = new Date(oldOutputTs).toISOString();
+    store.db.prepare("INSERT INTO events (session_id, worktree, agent, kind, created_at) VALUES ('s1', ?, 'ag', 'tool', ?)").run(normalizeWorktree(proj), oldEvIso);
+
+    const pruneRes = store.pruneDatabase({ cwd: proj, runVacuum: true });
+    assert.ok(pruneRes.deletedSources >= 2);
+    assert.ok(pruneRes.deletedEvents >= 1);
+  } finally {
+    store.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

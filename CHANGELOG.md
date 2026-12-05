@@ -2,6 +2,14 @@
 
 All notable changes to `antigravity-plugin-context-mode` will be documented in this file.
 
+## [2.1.0] - 2026-12-05
+
+### Improved
+- **Project-Scoped Search Isolation & Multi-Path Support**: Isolates indexed files and searches strictly per workspace by default, supports passing a single path or an array of directories/files to search across multiple locations intentionally, and preserves an explicit global search option (`all`) when cross-project results are desired.
+- **Smart Directory Scan Guards**: Focuses broad directory scans on relevant source folders (defaulting to 2 levels deep while respecting `.gitignore` rules and skipping dot-prefixed, build, log, temp, and third-party directories unless explicitly targeted) and protects against oversized batch scans with clear subdirectory breakdowns.
+- **Layered JSON Configuration**: Adds user-editable `~/.context-mode/context-mode.json` global settings and per-project `.agents/context-mode.json` overrides, with environment variables taking top precedence.
+- **Automatic Retention, Size Management & Leaner Auto-Indexing**: Scales default per-file auto-indexing to 5× the active read cutoff (clamped between 250 KB and 2 MB) and inline command output previews to 0.5× the active read cutoff (clamped between 1 KB and 16 KB), prunes unused entries automatically by age (`30` days for files, `60` days for command outputs and events) under a configurable `500 MB` database ceiling, and reclaims disk space incrementally.
+
 ## [2.0.2] - 2026-12-04
 
 ### Improved
