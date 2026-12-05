@@ -146,8 +146,8 @@ For fine-grained control alongside the dashboard settings, you can configure opt
 | Variable | Purpose | Default |
 | :--- | :--- | :--- |
 | `CONTEXT_MODE_MAX_READ_BYTES` | General file read cutoff in bytes (`0` disables the limit) | `8192` (8 KB) |
-| `CONTEXT_MODE_MAX_LINE_RANGE` | Maximum line slice allowed without triggering the cutoff | Dynamic (`≥ 50` lines) |
-| `CONTEXT_MODE_SOURCE_MAX_BYTES` | Separate size ceiling in bytes for programming source files (e.g. `65536` for 64 KB), preserving full code context while still capping oversized files and data dumps | Unset (uses general cutoff) |
+| `CONTEXT_MODE_MAX_LINE_RANGE` | Maximum line slice allowed without triggering the cutoff | Dynamic (`50`–`2000` lines) |
+| `CONTEXT_MODE_SOURCE_MAX_BYTES` | Separate size ceiling in bytes for programming source files (e.g. `65536` for 64 KB), preserving full code context while still capping minified bundles (`*.min.js`/`*.min.css`), oversized files, and data dumps | Unset (uses general cutoff) |
 | `CONTEXT_MODE_SOURCE_EXTENSIONS` | Additional comma-separated file extensions added to the built-in programming source allowlist (e.g. `.json,.yaml`) | Built-in source languages |
 | `CONTEXT_MODE_MAX_AUTO_INDEX_BYTES` | Maximum file size automatically indexed on interception (`0` disables) | `52428800` (50 MB) |
 

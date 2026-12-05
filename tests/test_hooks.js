@@ -1011,3 +1011,77 @@ test("PreToolUse hook - handles 8 concurrent hook invocations cleanly without SQ
     fs.rmSync(testDir, { recursive: true, force: true });
   }
 });
+
+test("PreToolUse hook - excludes minified bundles from source allowlist and applies source ceiling to shell dumps", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-src-harden-"));
+  const testDb = path.join(testDir, "test.db");
+  const minJs = path.join(testDir, "bundle.min.js");
+  const minCss = path.join(testDir, "styles.min.css");
+  const srcTs = path.join(testDir, "feature.ts");
+
+  fs.writeFileSync(minJs, "var x=1;\n".repeat(2500)); // ~22 KB
+  fs.writeFileSync(minCss, "body{margin:0}\n".repeat(1600)); // ~22 KB
+  fs.writeFileSync(srcTs, "export const v = 1;\n".repeat(1200)); // ~24 KB
+
+  const env = { CONTEXT_MODE_DB_PATH: testDb, CONTEXT_MODE_SOURCE_MAX_BYTES: "65536" };
+
+  try {
+    // Minified bundles are excluded from source allowlist
+    const resMinJs = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: minJs } } }, env);
+    assert.equal(resMinJs.decision, "deny");
+    assert.ok(resMinJs.reason.includes("8 KB context limit"));
+
+    const resMinCss = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: minCss } } }, env);
+    assert.equal(resMinCss.decision, "deny");
+
+    // Non-minified source file is allowed in both read_file and cat/Get-Content
+    const resCatSrc = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cat "${srcTs}"` } } }, env);
+    assert.equal(resCatSrc.decision, "allow");
+
+    // Minified bundle is still denied in cat/Get-Content
+    const resCatMin = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cat "${minJs}"` } } }, env);
+    assert.equal(resCatMin.decision, "deny");
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - adaptive getMaxLineRange and hardened run_command bypass checks", async () => {
+  const { getMaxLineRange } = await import("../hooks/pre-tool-use.js");
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-cmd-harden-"));
+  const testDb = path.join(testDir, "test.db");
+  const hugeLog = path.join(testDir, "huge.log");
+  fs.writeFileSync(hugeLog, "ERR line\n".repeat(3000)); // ~27 KB
+
+  const env = { CONTEXT_MODE_DB_PATH: testDb };
+
+  try {
+    // Adaptive scaling: linear up to 32 KB, sublinear & capped at 2000 for very large limits
+    assert.equal(getMaxLineRange(2048), 51);
+    assert.equal(getMaxLineRange(8192), 205);
+    assert.equal(getMaxLineRange(32768), 819);
+    const at64k = getMaxLineRange(65536);
+    assert.ok(at64k > 819 && at64k < 1300, `Expected tapered 64KB line range, got ${at64k}`);
+    assert.equal(getMaxLineRange(1024 * 1024), 2000);
+
+    // Chained command bypass attempt
+    const resChain = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cd "${testDir}" && cat huge.log` } } }, env);
+    assert.equal(resChain.decision, "deny");
+
+    // Select-Object without -First must not bypass
+    const resSelect = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `Get-Content "${hugeLog}" | Select-Object *` } } }, env);
+    assert.equal(resSelect.decision, "deny");
+
+    // git log --author=user-1 must not match -1 count limiter
+    const resGitAuthor = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: "git log --author=user-1" } } }, env);
+    assert.equal(resGitAuthor.decision, "deny");
+
+    // curl with '>' inside quoted header must not bypass stdout check
+    const resCurlQuote = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: 'curl -H "X-Note: >" https://example.com/huge.txt' } } }, env);
+    assert.equal(resCurlQuote.decision, "deny");
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});

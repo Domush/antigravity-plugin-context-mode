@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 export const DEFAULT_MAX_READ_BYTES = 8192; // 8 KB default cutoff
 export const DEFAULT_MAX_LINE_RANGE = 200; // 200 lines max un-indexed slice
 const MIN_DYNAMIC_LINE_RANGE = 50;
+const LINEAR_LINE_RANGE_THRESHOLD = 32768; // 32 KB
+const MAX_DYNAMIC_LINE_RANGE = 2000;
 const FALLBACK_MAX_AUTO_INDEX_BYTES = 50 * 1024 * 1024; // 50 MB default ceiling
 
 /** Built-in programming source code extensions (excludes data/config formats like .json/.yaml) */
@@ -88,7 +90,24 @@ export function getSourceExtensions(env = process.env) {
 export function isSourceCodeExtension(ext, env = process.env) {
   const lower = String(ext || "").trim().toLowerCase();
   if (!lower) return false;
+  if (DEFAULT_SOURCE_EXTENSIONS.has(lower)) return true;
+  if (!env.CONTEXT_MODE_SOURCE_EXTENSIONS) return false;
   return getSourceExtensions(env).has(lower);
+}
+
+/** Excludes minified bundles (e.g. *.min.js, *.min.css) from the source allowlist */
+export function isMinifiedSourceFile(filePath) {
+  return /\.min\.(js|mjs|cjs|css)$/i.test(path.basename(filePath || ""));
+}
+
+/** Resolves the effective byte cutoff for a file, honoring CONTEXT_MODE_SOURCE_MAX_BYTES for non-minified source files */
+export function resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext, env = process.env }) {
+  if (maxReadBytes === 0) return 0;
+  const sourceMaxBytes = getSourceMaxBytes(env);
+  if (sourceMaxBytes !== null && isSourceCodeExtension(ext, env) && !isMinifiedSourceFile(absPath)) {
+    return Math.max(maxReadBytes, sourceMaxBytes);
+  }
+  return maxReadBytes;
 }
 
 async function withStore(existingStore, fn) {
@@ -104,15 +123,17 @@ async function withStore(existingStore, fn) {
   }
 }
 
+/**
+ * @param {string|null} [sessionId=null]
+ * @param {object|null} [existingStore=null]
+ * @returns {Promise<number>}
+ */
 export async function getMaxAutoIndexBytes(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.getMaxAutoIndexBytes(sessionId));
   } catch {
-    const envVal = process.env.CONTEXT_MODE_MAX_AUTO_INDEX_BYTES;
-    if (envVal) {
-      const parsed = parseInt(envVal, 10);
-      if (!Number.isNaN(parsed)) return parsed;
-    }
+    const parsed = parseNonNegativeInt(process.env.CONTEXT_MODE_MAX_AUTO_INDEX_BYTES);
+    if (parsed !== null) return parsed;
     return FALLBACK_MAX_AUTO_INDEX_BYTES;
   }
 }
@@ -125,19 +146,26 @@ async function isProtectionPaused(sessionId = null, existingStore = null) {
   }
 }
 
+/**
+ * @param {string|null} [sessionId=null]
+ * @param {object|null} [existingStore=null]
+ * @returns {Promise<number>}
+ */
 export async function getMaxReadBytes(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.getCutoff(sessionId));
   } catch {
-    const envVal = process.env.CONTEXT_MODE_MAX_READ_BYTES;
-    if (envVal) {
-      const parsed = parseInt(envVal, 10);
-      if (!Number.isNaN(parsed)) return parsed;
-    }
+    const parsed = parseNonNegativeInt(process.env.CONTEXT_MODE_MAX_READ_BYTES);
+    if (parsed !== null) return parsed;
     return DEFAULT_MAX_READ_BYTES;
   }
 }
 
+/**
+ * @param {string|null} [sessionId=null]
+ * @param {object|null} [existingStore=null]
+ * @returns {Promise<string[]>}
+ */
 export async function getExemptExtensions(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.getExemptExtensions(sessionId));
@@ -146,6 +174,11 @@ export async function getExemptExtensions(sessionId = null, existingStore = null
   }
 }
 
+/**
+ * @param {string|null} [sessionId=null]
+ * @param {object|null} [existingStore=null]
+ * @returns {Promise<string>}
+ */
 export async function getActiveExemptSummary(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.getExemptSummary(sessionId));
@@ -158,7 +191,12 @@ export function getMaxLineRange(maxReadBytes = DEFAULT_MAX_READ_BYTES) {
   const parsed = parsePositiveInt(process.env.CONTEXT_MODE_MAX_LINE_RANGE);
   if (parsed !== null) return parsed;
   if (maxReadBytes === 0) return 0;
-  return Math.max(50, Math.round(maxReadBytes / 40));
+  if (maxReadBytes <= LINEAR_LINE_RANGE_THRESHOLD) {
+    return Math.max(MIN_DYNAMIC_LINE_RANGE, Math.round(maxReadBytes / 40));
+  }
+  const base = Math.round(LINEAR_LINE_RANGE_THRESHOLD / 40);
+  const extra = Math.round(Math.sqrt(maxReadBytes - LINEAR_LINE_RANGE_THRESHOLD) * 1.5);
+  return Math.min(MAX_DYNAMIC_LINE_RANGE, base + extra);
 }
 
 export function formatBytes(bytes) {
@@ -366,8 +404,84 @@ export const UNBOUNDED_COMMAND_PATTERNS = [
 ];
 
 /**
+ * Splits a command string on unquoted shell separators (; && || newline) so chained commands
+ * like `cd dir && cat huge.log` are inspected segment-by-segment.
+ */
+function splitShellSegments(commandLine) {
+  const segments = [];
+  let current = "";
+  let quote = null;
+  for (let i = 0; i < commandLine.length; i++) {
+    const ch = commandLine[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < commandLine.length) {
+        current += ch + commandLine[++i];
+        continue;
+      }
+      if (ch === quote) quote = null;
+      current += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === ";" || ch === "\n" || ch === "\r") {
+      if (current.trim()) segments.push(current.trim());
+      current = "";
+      continue;
+    }
+    if ((ch === "&" && commandLine[i + 1] === "&") || (ch === "|" && commandLine[i + 1] === "|")) {
+      if (current.trim()) segments.push(current.trim());
+      current = "";
+      i++;
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) segments.push(current.trim());
+  return segments;
+}
+
+function stripQuotedStrings(segment) {
+  return segment.replace(/(["'])(?:\\.|(?!\1).)*\1/g, " ");
+}
+
+const BOUNDED_PIPE_LIMITER_RE =
+  /\|\s*(?:head\b|more\b|(?:Select-Object|select)\s+(?:-[a-zA-Z]+\s+)*(?:-First|-Last)\s+\d+)/i;
+
+function isSafeCommandSegment(segment) {
+  if (!segment) return true;
+  const unquoted = stripQuotedStrings(segment);
+
+  if (/^\s*git\s+log\b/i.test(segment)) {
+    return (
+      /(?:^|\s)(?:-n\s+\d+|-\d+\b|--max-count(?:=|\s)\d+)/i.test(segment) ||
+      BOUNDED_PIPE_LIMITER_RE.test(segment)
+    );
+  }
+
+  if (/^\s*(?:[^\s;|&]*[/\\])?(curl(\.exe)?|wget(\.exe)?)\b/i.test(segment)) {
+    const writesToFile = /(?:^|\s)(?:-o\s+|-O\b|--output(?:=|\s)|>)/i.test(unquoted);
+    return writesToFile || BOUNDED_PIPE_LIMITER_RE.test(segment);
+  }
+
+  if (/^\s*(?:[^\s;|&]*[/\\])?(cat|type|Get-Content|gc)(\.exe)?\b/i.test(segment)) {
+    return (
+      /(-Head|-TotalCount|-First|-Tail)\s+\d+/i.test(segment) ||
+      BOUNDED_PIPE_LIMITER_RE.test(segment) ||
+      /\|\s*(?:Out-Null|Set-Content|Out-File)\b/i.test(segment) ||
+      /(?:^|\s)>\s*[^>]/i.test(unquoted)
+    );
+  }
+
+  return true;
+}
+
+/**
  * Returns true if a run_command string is guaranteed safe without consulting SQLite:
- * either it does not invoke a watched dump command, or it already carries an explicit limiter/sink.
+ * either it does not invoke a watched dump command, or every segment carries an explicit limiter/sink.
  */
 function isSafeUnwatchedCommand(commandLine) {
   if (!commandLine || typeof commandLine !== "string") {
@@ -378,25 +492,7 @@ function isSafeUnwatchedCommand(commandLine) {
     return true;
   }
 
-  if (/^\s*git\s+log\b/i.test(cleanCmd)) {
-    return /(-n\s+\d+|-\d+|--max-count|\s*\|\s*(head|Select-Object|select|more))/i.test(cleanCmd);
-  }
-
-  if (/^\s*(curl(\.exe)?|wget(\.exe)?)\b/i.test(cleanCmd)) {
-    const writesToFile = /(-o\s+|-O\s+|--output\s+|>)/i.test(cleanCmd);
-    const hasLimiter = /\|\s*(head|Select-Object|select|more)/i.test(cleanCmd);
-    return writesToFile || hasLimiter;
-  }
-
-  if (/^\s*(cat|type|Get-Content|gc)(\.exe)?\b/i.test(cleanCmd)) {
-    return (
-      /(-Head|-TotalCount|-First|-Tail)\s+\d+/i.test(cleanCmd) ||
-      /\|\s*(head|Select-Object|select\s+(-[a-zA-Z]+\s+)*-First|more|Out-Null|Set-Content|Out-File)/i.test(cleanCmd) ||
-      />\s*[^>]/i.test(cleanCmd)
-    );
-  }
-
-  return true;
+  return splitShellSegments(cleanCmd).every(isSafeCommandSegment);
 }
 
 /**
@@ -463,9 +559,14 @@ export function tryFastPathAllow(payload, env = process.env) {
     }
   }
 
-  // Configurable source file allowlist: effective limit is at least sourceMaxBytes
+  // Configurable source file allowlist: effective limit is at least sourceMaxBytes (excluding minified bundles)
   const sourceMaxBytes = getSourceMaxBytes(env);
-  if (sourceMaxBytes !== null && isSourceCodeExtension(ext, env) && stat.size <= sourceMaxBytes) {
+  if (
+    sourceMaxBytes !== null &&
+    isSourceCodeExtension(ext, env) &&
+    !isMinifiedSourceFile(absPath) &&
+    stat.size <= sourceMaxBytes
+  ) {
     return true;
   }
 
@@ -483,6 +584,7 @@ export function tryFastPathAllow(payload, env = process.env) {
 /**
  * Dynamically inspects shell commands against active SQLite cutoff and user exemptions
  * without relying on a static hardcoded file extension whitelist.
+ * @returns {Promise<{shouldDeny: boolean, reason?: string, size?: number, targetPath?: string}>}
  */
 export async function inspectCommand({ commandLine, cwd, sessionId, store = null }) {
   if (isSafeUnwatchedCommand(commandLine)) {
@@ -506,10 +608,13 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
     const maxLineRange = getMaxLineRange(maxReadBytes);
     const exemptExtensions = await getExemptExtensions(sessionId, activeStore);
 
-    // 1. Git log without count limiter
-    if (/^\s*git\s+log\b/i.test(cleanCmd)) {
-      const isLimited = /(-n\s+\d+|-\d+|--max-count|\s*\|\s*(head|Select-Object|select|more))/i.test(cleanCmd);
-      if (!isLimited) {
+    for (const seg of splitShellSegments(cleanCmd)) {
+      if (isSafeCommandSegment(seg)) {
+        continue;
+      }
+
+      // 1. Git log without count limiter
+      if (/^\s*git\s+log\b/i.test(seg)) {
         return {
           shouldDeny: true,
           reason:
@@ -519,21 +624,17 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
           targetPath: "git log"
         };
       }
-    }
 
-    // 2. Direct curl / wget to stdout without file destination or limiter
-    if (/^\s*(curl(\.exe)?|wget(\.exe)?)\b/i.test(cleanCmd)) {
-      const writesToFile = /(-o\s+|-O\s+|--output\s+|>)/i.test(cleanCmd);
-      const hasLimiter = /\|\s*(head|Select-Object|select|more)/i.test(cleanCmd);
-      if (!writesToFile && !hasLimiter) {
+      // 2. Direct curl / wget to stdout without file destination or limiter
+      if (/^\s*(?:[^\s;|&]*[/\\])?(curl(\.exe)?|wget(\.exe)?)\b/i.test(seg)) {
         // Allow if downloading a file with an exempt extension (e.g. images, media, office docs)
-        const urlMatch = cleanCmd.match(/https?:\/\/[^\s"']+/i);
+        const urlMatch = seg.match(/https?:\/\/[^\s"']+/i);
         if (urlMatch) {
           try {
             const parsedUrl = new URL(urlMatch[0]);
             const ext = path.extname(parsedUrl.pathname).toLowerCase();
             if (ext && exemptExtensions.includes(ext)) {
-              return { shouldDeny: false };
+              continue;
             }
           } catch {}
         }
@@ -544,112 +645,105 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
             `[context-mode protection] Direct curl/wget download to stdout risks flooding the context window. ` +
             `Please use 'ctx_execute', save to disk ('-o <file>'), or limit output (e.g. '| head -n <lines>').`,
           size: 32768,
-          targetPath: urlMatch ? urlMatch[0] : cleanCmd
-        };
-      }
-    }
-
-    // 3. Raw file dump utilities (cat, type, Get-Content, gc)
-    const printMatch = cleanCmd.match(/^\s*(cat|type|Get-Content|gc)(\.exe)?\b/i);
-    if (printMatch) {
-      // Allow if command includes pagination flags or piping to limiters / file sinks
-      const hasLimiter =
-        /(-Head|-TotalCount|-First|-Tail)\s+\d+/i.test(cleanCmd) ||
-        /\|\s*(head|Select-Object|select\s+(-[a-zA-Z]+\s+)*-First|more|Out-Null|Set-Content|Out-File)/i.test(cleanCmd) ||
-        />\s*[^>]/i.test(cleanCmd);
-
-      if (hasLimiter) {
-        return { shouldDeny: false };
-      }
-
-      // Extract target argument
-      const argMatch = cleanCmd.match(/(?:cat|type|Get-Content|gc)(?:\.exe)?(?:\s+(?:-Path|-LiteralPath))?\s+["']?([^"'\r\n;|]+)["']?/i);
-      const rawTarget = argMatch && argMatch[1] ? argMatch[1].trim() : "";
-
-      // Wildcard dump (e.g. cat *.log, Get-Content *)
-      if (rawTarget.includes("*") || rawTarget.includes("?")) {
-        return {
-          shouldDeny: true,
-          reason:
-            `[context-mode protection] Wildcard file dump ('${rawTarget}') risks flooding the context window. ` +
-            `Please use 'ctx_execute' or limit output to only the needed lines (<= ${maxLineRange} lines, e.g. '| Select-Object -First <lines>').`,
-          size: 32768,
-          targetPath: rawTarget
+          targetPath: urlMatch ? urlMatch[0] : seg
         };
       }
 
-      if (rawTarget) {
-        const cleanTarget = cleanFilePath(rawTarget);
-        const absPath = path.isAbsolute(cleanTarget) ? cleanTarget : path.resolve(cwd, cleanTarget);
+      // 3. Raw file dump utilities (cat, type, Get-Content, gc)
+      const printMatch = seg.match(/^\s*(?:[^\s;|&]*[/\\])?(cat|type|Get-Content|gc)(\.exe)?\b/i);
+      if (printMatch) {
+        // Extract target argument
+        const argMatch = seg.match(/(?:[^\s;|&]*[/\\])?(?:cat|type|Get-Content|gc)(?:\.exe)?(?:\s+(?:-Path|-LiteralPath))?\s+["']?([^"'\r\n;|]+)["']?/i);
+        const rawTarget = argMatch && argMatch[1] ? argMatch[1].trim() : "";
 
-        try {
-          if (fs.existsSync(absPath)) {
-            const ext = path.extname(absPath).toLowerCase();
-            // Dynamic exemption check from SQLite/Dashboard configuration
-            if (ext && exemptExtensions.includes(ext)) {
-              return { shouldDeny: false };
-            }
+        // Wildcard dump (e.g. cat *.log, Get-Content *)
+        if (rawTarget.includes("*") || rawTarget.includes("?")) {
+          return {
+            shouldDeny: true,
+            reason:
+              `[context-mode protection] Wildcard file dump ('${rawTarget}') risks flooding the context window. ` +
+              `Please use 'ctx_execute' or limit output to only the needed lines (<= ${maxLineRange} lines, e.g. '| Select-Object -First <lines>').`,
+            size: 32768,
+            targetPath: rawTarget
+          };
+        }
 
-            const stat = fs.statSync(absPath);
-            // Dynamic cutoff check against active setting
-            if (maxReadBytes > 0 && stat.size > maxReadBytes) {
-              const maxAutoIndexBytes = await getMaxAutoIndexBytes(sessionId, activeStore);
-              const targetPath = resolveFilePath(absPath, cwd) || cleanTarget;
+        if (rawTarget) {
+          const cleanTarget = cleanFilePath(rawTarget);
+          const absPath = path.isAbsolute(cleanTarget) ? cleanTarget : path.resolve(cwd, cleanTarget);
 
-              let isAutoIndexed = false;
-              if (maxAutoIndexBytes > 0 && stat.size <= maxAutoIndexBytes && activeStore) {
-                try {
-                  const content = fs.readFileSync(absPath, "utf8");
-                  activeStore.indexContent({
-                    sessionId,
-                    worktree: cwd,
-                    agent: "antigravity",
-                    kind: "file",
-                    label: targetPath,
-                    path: targetPath,
-                    content,
-                    mtime: Math.round(stat.mtimeMs)
-                  });
-                  isAutoIndexed = true;
-                } catch {}
+          try {
+            if (fs.existsSync(absPath)) {
+              const ext = path.extname(absPath).toLowerCase();
+              // Dynamic exemption check from SQLite/Dashboard configuration
+              if (ext && exemptExtensions.includes(ext)) {
+                continue;
               }
 
-              let reason = "";
-              if (isAutoIndexed) {
-                reason =
-                  `[context-mode protection: auto-indexed] Command attempts an un-paged dump of '${cleanTarget}' (${formatBytes(stat.size)}), ` +
-                  `exceeding the active ${formatBytes(maxReadBytes)} context limit. ` +
-                  `The file has been automatically indexed into Context Mode. ` +
-                  `Query it with 'ctx_search(queries: [...], path: "${targetPath}")' or limit output to only needed lines (<= ${maxLineRange} lines, e.g. -Head <lines> or '| Select-Object -First <lines>').`;
-              } else {
-                reason =
-                  `[context-mode protection] Command attempts an un-paged dump of '${cleanTarget}' (${formatBytes(stat.size)}), ` +
-                  `exceeding the active ${formatBytes(maxReadBytes)} context limit. ` +
-                  `Please use 'ctx_execute' or limit output to only needed lines (<= ${maxLineRange} lines, e.g. -Head <lines> or '| Select-Object -First <lines>').`;
+              const stat = fs.statSync(absPath);
+              const effectiveMaxReadBytes = resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext });
+              const effectiveMaxLineRange = getMaxLineRange(effectiveMaxReadBytes);
+
+              // Dynamic cutoff check against active setting (including CONTEXT_MODE_SOURCE_MAX_BYTES)
+              if (effectiveMaxReadBytes > 0 && stat.size > effectiveMaxReadBytes) {
+                const maxAutoIndexBytes = await getMaxAutoIndexBytes(sessionId, activeStore);
+                const targetPath = resolveFilePath(absPath, cwd) || cleanTarget;
+
+                let isAutoIndexed = false;
+                if (maxAutoIndexBytes > 0 && stat.size <= maxAutoIndexBytes && activeStore) {
+                  try {
+                    const content = fs.readFileSync(absPath, "utf8");
+                    activeStore.indexContent({
+                      sessionId,
+                      worktree: cwd,
+                      agent: "antigravity",
+                      kind: "file",
+                      label: targetPath,
+                      path: targetPath,
+                      content,
+                      mtime: Math.round(stat.mtimeMs)
+                    });
+                    isAutoIndexed = true;
+                  } catch {}
+                }
+
+                let reason = "";
+                if (isAutoIndexed) {
+                  reason =
+                    `[context-mode protection: auto-indexed] Command attempts an un-paged dump of '${cleanTarget}' (${formatBytes(stat.size)}), ` +
+                    `exceeding the active ${formatBytes(effectiveMaxReadBytes)} context limit. ` +
+                    `The file has been automatically indexed into Context Mode. ` +
+                    `Query it with 'ctx_search(queries: [...], path: "${targetPath}")' or limit output to only needed lines (<= ${effectiveMaxLineRange} lines, e.g. -Head <lines> or '| Select-Object -First <lines>').`;
+                } else {
+                  reason =
+                    `[context-mode protection] Command attempts an un-paged dump of '${cleanTarget}' (${formatBytes(stat.size)}), ` +
+                    `exceeding the active ${formatBytes(effectiveMaxReadBytes)} context limit. ` +
+                    `Please use 'ctx_execute' or limit output to only needed lines (<= ${effectiveMaxLineRange} lines, e.g. -Head <lines> or '| Select-Object -First <lines>').`;
+                }
+
+                return {
+                  shouldDeny: true,
+                  reason,
+                  size: stat.size,
+                  targetPath
+                };
               }
 
-              return {
-                shouldDeny: true,
-                reason,
-                size: stat.size,
-                targetPath
-              };
+              // File is small and within cutoff
+              continue;
             }
+          } catch {}
 
-            // File is small and within cutoff
-            return { shouldDeny: false };
-          }
-        } catch {}
-
-        // If file doesn't exist on disk or path cannot be resolved, block unpaged dump defensively
-        return {
-          shouldDeny: true,
-          reason:
-            `[context-mode protection] Command matches an un-paged file dump ('${rawTarget}') that could flood the context window. ` +
-            `Please use 'ctx_execute' or limit output to only needed lines (<= ${maxLineRange} lines, e.g. '| Select-Object -First <lines>' or '| head -n <lines>').`,
-          size: 32768,
-          targetPath: cleanTarget || rawTarget
-        };
+          // If file doesn't exist on disk or path cannot be resolved, block unpaged dump defensively
+          return {
+            shouldDeny: true,
+            reason:
+              `[context-mode protection] Command matches an un-paged file dump ('${rawTarget}') that could flood the context window. ` +
+              `Please use 'ctx_execute' or limit output to only needed lines (<= ${maxLineRange} lines, e.g. '| Select-Object -First <lines>' or '| head -n <lines>').`,
+            size: 32768,
+            targetPath: cleanTarget || rawTarget
+          };
+        }
       }
     }
 
@@ -731,12 +825,7 @@ async function main() {
             }
 
             const stat = fs.statSync(absPath);
-            const sourceMaxBytes = getSourceMaxBytes();
-            const isSourceExt = sourceMaxBytes !== null && isSourceCodeExtension(ext);
-            const effectiveMaxReadBytes =
-              maxReadBytes === 0
-                ? 0
-                : (isSourceExt ? Math.max(maxReadBytes, sourceMaxBytes) : maxReadBytes);
+            const effectiveMaxReadBytes = resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext });
             const effectiveMaxLineRange = getMaxLineRange(effectiveMaxReadBytes);
 
             const isLargeFile = effectiveMaxReadBytes > 0 && stat.size > effectiveMaxReadBytes;
