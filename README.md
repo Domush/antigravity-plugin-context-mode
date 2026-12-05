@@ -10,11 +10,12 @@
 
 **Antigravity Context Mode** is a free, local-first plugin built specifically for the **Google Antigravity App**. It prevents terminal commands, build logs, and multi-megabyte source files from flooding your conversation history — saving thousands of tokens per turn and stopping "agent amnesia" in its tracks.
 
-## Major 2.0 update - Update now. See below for details
+## Major 2.0 update - Update now. See table below for details
 
-> 🌐 **Interactive Live Simulator & Documentation:** [domush.github.io/antigravity-plugin-context-mode](https://domush.github.io/antigravity-plugin-context-mode/)
+> 🌐 **Interactive Simulator & Documentation:** [domush.github.io/antigravity-plugin-context-mode](https://domush.github.io/antigravity-plugin-context-mode/)
 
-<img width="823" height="646" alt="image" src="https://github.com/user-attachments/assets/06998c76-1735-4c35-a727-ac41ac47803b" />
+<img width="838" height="839" alt="image_e74feae3118b629d" src="https://github.com/user-attachments/assets/282d2c19-d1f6-4278-a5ca-dc01b088038f" />
+
 ---
 
 ## Quick Install (10 Seconds)
