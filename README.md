@@ -140,6 +140,17 @@ Open the **Google Antigravity App** &rarr; **Customizations** &rarr; **Plugins**
 ### Adjust Cutoffs
 You can adjust the file read cutoff directly in the sidecar dashboard dropdown (`2 KB`, `4 KB`, `8 KB`, `16 KB`, `32 KB`, `64 KB`, or `none`).
 
+### Optional Environment Variables
+For fine-grained control alongside the dashboard settings, you can configure optional environment variables:
+
+| Variable | Purpose | Default |
+| :--- | :--- | :--- |
+| `CONTEXT_MODE_MAX_READ_BYTES` | General file read cutoff in bytes (`0` disables the limit) | `8192` (8 KB) |
+| `CONTEXT_MODE_MAX_LINE_RANGE` | Maximum line slice allowed without triggering the cutoff | Dynamic (`50`–`2000` lines) |
+| `CONTEXT_MODE_SOURCE_MAX_BYTES` | Separate size ceiling in bytes for programming source files (e.g. `65536` for 64 KB), preserving full code context while still capping minified bundles (`*.min.js`/`*.min.css`), oversized files, and data dumps | Unset (uses general cutoff) |
+| `CONTEXT_MODE_SOURCE_EXTENSIONS` | Additional comma-separated file extensions added to the built-in programming source allowlist (e.g. `.json,.yaml`) | Built-in source languages |
+| `CONTEXT_MODE_MAX_AUTO_INDEX_BYTES` | Maximum file size automatically indexed on interception (`0` disables) | `52428800` (50 MB) |
+
 ### Uninstall
 To remove the plugin from your system:
 

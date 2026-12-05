@@ -768,3 +768,320 @@ test("PreToolUse hook - skips auto-indexing when file exceeds max auto-index lim
     fs.rmSync(testDir, { recursive: true, force: true });
   }
 });
+
+test("PreToolUse hook - source file allowlist defaults to disabled and ignores invalid/zero values", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-src-default-"));
+  const testDb = path.join(testDir, "test.db");
+  const tsFile = path.join(testDir, "service.ts");
+  fs.writeFileSync(tsFile, "export const line = 'x'.repeat(20);\n".repeat(600)); // ~21 KB
+
+  try {
+    // Unset -> preserves default 8 KB cutoff
+    const resDefault = await runHook(
+      hookFile,
+      {
+        cwd: testDir,
+        toolCall: { name: "read_file", args: { Path: tsFile } }
+      },
+      { CONTEXT_MODE_DB_PATH: testDb }
+    );
+    assert.equal(resDefault.decision, "deny");
+    assert.ok(resDefault.reason.includes("8 KB context limit"));
+
+    // 0, negative, and non-numeric values fall back safely to standard cutoff
+    for (const badVal of ["0", "-4096", "abc", "64kb"]) {
+      const resBad = await runHook(
+        hookFile,
+        {
+          cwd: testDir,
+          toolCall: { name: "read_file", args: { Path: tsFile } }
+        },
+        { CONTEXT_MODE_DB_PATH: testDb, CONTEXT_MODE_SOURCE_MAX_BYTES: badVal }
+      );
+      assert.equal(resBad.decision, "deny", `Expected deny for CONTEXT_MODE_SOURCE_MAX_BYTES=${badVal}`);
+    }
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - CONTEXT_MODE_SOURCE_MAX_BYTES allows programming source files up to ceiling and excludes data files by default", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-src-allow-"));
+  const testDb = path.join(testDir, "test.db");
+  const tsWithin = path.join(testDir, "app.ts");
+  const pyWithin = path.join(testDir, "worker.py");
+  const jsonFile = path.join(testDir, "package-lock.json");
+  const yamlFile = path.join(testDir, "config.yaml");
+  const tsOver = path.join(testDir, "oversized.ts");
+
+  fs.writeFileSync(tsWithin, "export const a = 1;\n".repeat(1200)); // ~24 KB
+  fs.writeFileSync(pyWithin, "def work():\n    return 1\n".repeat(950)); // ~23 KB
+  fs.writeFileSync(jsonFile, JSON.stringify({ items: Array.from({ length: 600 }, (_, i) => ({ id: i, name: "entry" })) }, null, 2)); // ~28 KB
+  fs.writeFileSync(yamlFile, "key: value_padding_data\n".repeat(1000)); // ~24 KB
+  fs.writeFileSync(tsOver, Array.from({ length: 1200 }, (_, i) => `export const item_${i} = "padding_text_value";`).join("\n")); // ~54 KB
+
+  const env = { CONTEXT_MODE_DB_PATH: testDb, CONTEXT_MODE_SOURCE_MAX_BYTES: "32768" }; // 32 KB
+
+  try {
+    // Programming source files <= 32 KB pass through
+    const resTs = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: tsWithin } } }, env);
+    assert.equal(resTs.decision, "allow");
+
+    const resPy = await runHook(hookFile, { cwd: testDir, toolCall: { name: "view_file", args: { Path: pyWithin } } }, env);
+    assert.equal(resPy.decision, "allow");
+
+    // Data/config formats (.json, .yaml) are excluded from the default source allowlist
+    const resJson = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: jsonFile } } }, env);
+    assert.equal(resJson.decision, "deny");
+    assert.ok(resJson.reason.includes("8 KB context limit"));
+
+    const resYaml = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: yamlFile } } }, env);
+    assert.equal(resYaml.decision, "deny");
+    assert.ok(resYaml.reason.includes("8 KB context limit"));
+
+    // Source file exceeding 32 KB ceiling is denied & auto-indexed with the 32 KB limit reported
+    const resOver = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: tsOver } } }, env);
+    assert.equal(resOver.decision, "deny");
+    assert.ok(resOver.reason.includes("[context-mode protection: auto-indexed]"));
+    assert.ok(resOver.reason.includes("32 KB context limit"));
+
+    // Paged read within scaled line range for 32 KB (round(32768/40) = 819 lines) is allowed
+    const resPaged = await runHook(
+      hookFile,
+      { cwd: testDir, toolCall: { name: "read_file", args: { Path: tsOver, StartLine: 1, EndLine: 500 } } },
+      env
+    );
+    assert.equal(resPaged.decision, "allow");
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - CONTEXT_MODE_SOURCE_EXTENSIONS extends built-in source allowlist and respects higher global cutoff", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-src-ext-"));
+  const testDb = path.join(testDir, "test.db");
+  const jsonFile = path.join(testDir, "schema.json");
+  const yamlFile = path.join(testDir, "pipeline.YAML");
+  const tsFile = path.join(testDir, "module.ts");
+  const logFile = path.join(testDir, "debug.log");
+
+  fs.writeFileSync(jsonFile, "A".repeat(20 * 1024));
+  fs.writeFileSync(yamlFile, "B".repeat(20 * 1024));
+  fs.writeFileSync(tsFile, "C".repeat(28 * 1024));
+  fs.writeFileSync(logFile, "D".repeat(20 * 1024));
+
+  try {
+    const extEnv = {
+      CONTEXT_MODE_DB_PATH: testDb,
+      CONTEXT_MODE_SOURCE_MAX_BYTES: "32768",
+      CONTEXT_MODE_SOURCE_EXTENSIONS: "json, .yaml , ."
+    };
+
+    // Added custom extensions (.json, .yaml case-insensitive) are allowed up to 32 KB
+    assert.equal((await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: jsonFile } } }, extEnv)).decision, "allow");
+    assert.equal((await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: yamlFile } } }, extEnv)).decision, "allow");
+    // Built-in programming extensions remain active (additive merge)
+    assert.equal((await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: tsFile } } }, extEnv)).decision, "allow");
+    // Non-source logs remain protected at 8 KB
+    assert.equal((await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: logFile } } }, extEnv)).decision, "deny");
+
+    // A smaller CONTEXT_MODE_SOURCE_MAX_BYTES never downgrades a higher general cutoff
+    const higherGlobalEnv = {
+      CONTEXT_MODE_DB_PATH: testDb,
+      CONTEXT_MODE_MAX_READ_BYTES: "65536",
+      CONTEXT_MODE_SOURCE_MAX_BYTES: "16384"
+    };
+    assert.equal((await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: tsFile } } }, higherGlobalEnv)).decision, "allow");
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - fast-path bypass skips SQLite initialization completely for guaranteed-safe calls", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-fastpath-"));
+  const neverCreatedDb = path.join(testDir, "sub", "never-created.db");
+  const largeTxt = path.join(testDir, "big.txt");
+  const smallTxt = path.join(testDir, "tiny.txt");
+  const sourceTs = path.join(testDir, "fast.ts");
+  const pngFile = path.join(testDir, "pic.png");
+
+  fs.writeFileSync(largeTxt, Array.from({ length: 400 }, (_, i) => `line ${i} padding text content`).join("\n"));
+  fs.writeFileSync(smallTxt, "short text");
+  fs.writeFileSync(sourceTs, "export const ok = true;\n".repeat(1000)); // ~24 KB
+  fs.writeFileSync(pngFile, "\x89PNG\r\n\x1a\n" + "P".repeat(25 * 1024));
+
+  const baseEnv = { CONTEXT_MODE_DB_PATH: neverCreatedDb };
+
+  try {
+    // 1. Non-guarded tool
+    assert.equal((await runHook(hookFile, { toolCall: { name: "write_file", args: {} } }, baseEnv)).decision, "allow");
+    // 2. Safe run_command (unwatched and bounded watched commands)
+    assert.equal((await runHook(hookFile, { toolCall: { name: "run_command", args: { CommandLine: "git status --short" } } }, baseEnv)).decision, "allow");
+    assert.equal((await runHook(hookFile, { toolCall: { name: "run_command", args: { CommandLine: "git log -n 5 --oneline" } } }, baseEnv)).decision, "allow");
+    assert.equal((await runHook(hookFile, { toolCall: { name: "run_command", args: { CommandLine: "Get-Content app.log -Head 20" } } }, baseEnv)).decision, "allow");
+    // 3. Tight line range slice (<= 50 lines)
+    assert.equal((await runHook(hookFile, { toolCall: { name: "read_file", args: { Path: largeTxt, StartLine: 1, EndLine: 40 } } }, baseEnv)).decision, "allow");
+    // 4. Binary file
+    assert.equal((await runHook(hookFile, { toolCall: { name: "read_file", args: { Path: pngFile } } }, baseEnv)).decision, "allow");
+    // 5. Source allowlist hit
+    assert.equal(
+      (await runHook(hookFile, { toolCall: { name: "read_file", args: { Path: sourceTs } } }, { ...baseEnv, CONTEXT_MODE_SOURCE_MAX_BYTES: "32768" })).decision,
+      "allow"
+    );
+    // 6. Small file when DB does not exist yet
+    assert.equal((await runHook(hookFile, { toolCall: { name: "read_file", args: { Path: smallTxt } } }, baseEnv)).decision, "allow");
+
+    // Proof that SQLite was never opened or created by any of the fast-path calls above
+    assert.equal(fs.existsSync(neverCreatedDb), false);
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - fast-path never bypasses lower SQLite Dashboard cutoff (2 KB) or explicit CONTEXT_MODE_MAX_LINE_RANGE", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-safety-"));
+  const midTxt = path.join(testDir, "four_kb.txt");
+  const pagedTxt = path.join(testDir, "paged_lines.txt");
+  fs.writeFileSync(midTxt, "M".repeat(4 * 1024)); // 4 KB (< 8 KB default, > 2 KB dashboard override)
+  fs.writeFileSync(pagedTxt, Array.from({ length: 300 }, (_, i) => `row ${i} with some extra text content`).join("\n")); // ~11 KB
+
+  const testConv = `conv-low-cutoff-${Date.now()}`;
+  const store = new ContextModeStore();
+
+  try {
+    // User lowers cutoff to 2 KB via Dashboard
+    store.setCutoff(2048, testConv);
+
+    const resLow = await runHook(hookFile, {
+      conversationId: testConv,
+      cwd: testDir,
+      toolCall: { name: "read_file", args: { Path: midTxt } }
+    });
+    assert.equal(resLow.decision, "deny");
+    assert.ok(resLow.reason.includes("2 KB context limit"));
+
+    // Explicit CONTEXT_MODE_MAX_LINE_RANGE=20 must reject a 35-line slice (< 50 default floor)
+    const resLineCap = await runHook(
+      hookFile,
+      {
+        conversationId: testConv,
+        cwd: testDir,
+        toolCall: { name: "read_file", args: { Path: pagedTxt, StartLine: 1, EndLine: 36 } }
+      },
+      { CONTEXT_MODE_MAX_LINE_RANGE: "20" }
+    );
+    assert.equal(resLineCap.decision, "deny");
+  } finally {
+    store.close();
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - handles 8 concurrent hook invocations cleanly without SQLITE_BUSY", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-parallel-"));
+  const smallFile = path.join(testDir, "small.txt");
+  const largeFile = path.join(testDir, "large.txt");
+  fs.writeFileSync(smallFile, "small parallel test\n");
+  fs.writeFileSync(largeFile, "P".repeat(16 * 1024));
+
+  const convId = `conv-parallel-${Date.now()}`;
+
+  try {
+    const tasks = Array.from({ length: 8 }, (_, idx) =>
+      runHook(hookFile, {
+        conversationId: convId,
+        cwd: testDir,
+        toolCall: {
+          name: "read_file",
+          args: { Path: idx % 2 === 0 ? smallFile : largeFile }
+        }
+      })
+    );
+    const results = await Promise.all(tasks);
+    for (let i = 0; i < results.length; i++) {
+      assert.equal(results[i].decision, i % 2 === 0 ? "allow" : "deny");
+    }
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - excludes minified bundles from source allowlist and applies source ceiling to shell dumps", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-src-harden-"));
+  const testDb = path.join(testDir, "test.db");
+  const minJs = path.join(testDir, "bundle.min.js");
+  const minCss = path.join(testDir, "styles.min.css");
+  const srcTs = path.join(testDir, "feature.ts");
+
+  fs.writeFileSync(minJs, "var x=1;\n".repeat(2500)); // ~22 KB
+  fs.writeFileSync(minCss, "body{margin:0}\n".repeat(1600)); // ~22 KB
+  fs.writeFileSync(srcTs, "export const v = 1;\n".repeat(1200)); // ~24 KB
+
+  const env = { CONTEXT_MODE_DB_PATH: testDb, CONTEXT_MODE_SOURCE_MAX_BYTES: "65536" };
+
+  try {
+    // Minified bundles are excluded from source allowlist
+    const resMinJs = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: minJs } } }, env);
+    assert.equal(resMinJs.decision, "deny");
+    assert.ok(resMinJs.reason.includes("8 KB context limit"));
+
+    const resMinCss = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: minCss } } }, env);
+    assert.equal(resMinCss.decision, "deny");
+
+    // Non-minified source file is allowed in both read_file and cat/Get-Content
+    const resCatSrc = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cat "${srcTs}"` } } }, env);
+    assert.equal(resCatSrc.decision, "allow");
+
+    // Minified bundle is still denied in cat/Get-Content
+    const resCatMin = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cat "${minJs}"` } } }, env);
+    assert.equal(resCatMin.decision, "deny");
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - adaptive getMaxLineRange and hardened run_command bypass checks", async () => {
+  const { getMaxLineRange } = await import("../hooks/pre-tool-use.js");
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-cmd-harden-"));
+  const testDb = path.join(testDir, "test.db");
+  const hugeLog = path.join(testDir, "huge.log");
+  fs.writeFileSync(hugeLog, "ERR line\n".repeat(3000)); // ~27 KB
+
+  const env = { CONTEXT_MODE_DB_PATH: testDb };
+
+  try {
+    // Adaptive scaling: linear up to 32 KB, sublinear & capped at 2000 for very large limits
+    assert.equal(getMaxLineRange(2048), 51);
+    assert.equal(getMaxLineRange(8192), 205);
+    assert.equal(getMaxLineRange(32768), 819);
+    const at64k = getMaxLineRange(65536);
+    assert.ok(at64k > 819 && at64k < 1300, `Expected tapered 64KB line range, got ${at64k}`);
+    assert.equal(getMaxLineRange(1024 * 1024), 2000);
+
+    // Chained command bypass attempt
+    const resChain = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cd "${testDir}" && cat huge.log` } } }, env);
+    assert.equal(resChain.decision, "deny");
+
+    // Select-Object without -First must not bypass
+    const resSelect = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `Get-Content "${hugeLog}" | Select-Object *` } } }, env);
+    assert.equal(resSelect.decision, "deny");
+
+    // git log --author=user-1 must not match -1 count limiter
+    const resGitAuthor = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: "git log --author=user-1" } } }, env);
+    assert.equal(resGitAuthor.decision, "deny");
+
+    // curl with '>' inside quoted header must not bypass stdout check
+    const resCurlQuote = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: 'curl -H "X-Note: >" https://example.com/huge.txt' } } }, env);
+    assert.equal(resCurlQuote.decision, "deny");
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
