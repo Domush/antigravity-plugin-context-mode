@@ -41,9 +41,57 @@ import {
 // Pre-structured static fallback changelog data
 const BUNDLED_CHANGELOG = [
   {
+    version: '2.1.0',
+    date: '2026-12-05',
+    isLatest: true,
+    added: [
+      {
+        title: 'Project-Scoped Search Isolation & Multi-Path Support (Schema v5)',
+        desc: 'Isolates indexed files and searches strictly per workspace by default, prevents cross-project filename collisions (e.g. README.md), supports string or array paths (e.g. [".", "../shared-lib"]) in ctx_search, and provides scope: "all" for explicit cross-project search.'
+      },
+      {
+        title: 'Smart Directory Scan Guards & .gitignore Awareness',
+        desc: 'Broad directory scans default to 2 levels deep, respect .gitignore rules, skip dot-prefixed, build, log, temp, and third-party folders unless explicitly targeted, and enforce a configurable pre-index scan byte cap with subdirectory breakdowns.'
+      },
+      {
+        title: 'Layered JSON Configuration (context-mode.json & .agents/context-mode.json)',
+        desc: 'Adds user-editable global (~/.context-mode/context-mode.json) and per-project (.agents/context-mode.json) settings with environment variable overrides.'
+      },
+      {
+        title: 'Automatic TTL Retention, 500 MB DB Cap & Compact Sidecar UI',
+        desc: 'Scales auto-indexing to 5x cutoff (250 KB-2 MB) and output previews to 0.5x cutoff (1 KB-16 KB), prunes unused files (30d) and outputs/events (60d) with incremental SQLite vacuum, and introduces a compact header, 3-column metrics strip, DB Size card, and collapsible Advanced panel.'
+      }
+    ],
+    fixed: []
+  },
+  {
+    version: '2.0.2',
+    date: '2026-12-04',
+    isLatest: false,
+    added: [
+      {
+        title: 'Faster Hook Execution & Configurable Source File Ceiling',
+        desc: 'Added a zero-database fast path for guaranteed-safe tool calls, opt-in source file ceiling (CONTEXT_MODE_SOURCE_MAX_BYTES), adaptive line-range scaling, and hardened shell command checks.'
+      }
+    ],
+    fixed: []
+  },
+  {
+    version: '2.0.1',
+    date: '2026-11-27',
+    isLatest: false,
+    added: [
+      {
+        title: 'Streamlined Plugin Identity & Structured Markdown Outputs',
+        desc: 'Simplified tool headers to context-mode_ctx and formatted all MCP tool responses as clean, easy-to-scan Markdown.'
+      }
+    ],
+    fixed: []
+  },
+  {
     version: '2.0.0',
     date: '2026-11-21',
-    isLatest: true,
+    isLatest: false,
     added: [
       {
         title: 'Multi-Language Semantic Chunking Engine (lib/chunker.js)',
@@ -351,7 +399,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Live Dynamic Plugin Metadata
-  const [latestVersion, setLatestVersion] = useState('2.0.0');
+  const [latestVersion, setLatestVersion] = useState('2.1.0');
   const [isLiveVersion, setIsLiveVersion] = useState(false);
   const [changelogData, setChangelogData] = useState(BUNDLED_CHANGELOG);
 
@@ -666,17 +714,19 @@ const res = await call_mcp_tool({
       whenToUse: 'When locating functions, symbols, configs, or errors in any file, directory, or URL. Automatically indexes on-demand and returns complete methods intact.',
       params: [
         { name: 'queries', type: 'string[]', required: true, desc: 'Keywords, exact phrases, or identifiers' },
-        { name: 'path', type: 'string', required: false, desc: 'File, directory, or URL (auto-indexes on-demand based on mtime)' },
+        { name: 'path', type: 'string | string[]', required: false, desc: 'File, directory, URL, or array of paths (required to auto-index unindexed files on disk)' },
+        { name: 'depth', type: 'number', required: false, desc: 'Directory scan depth (default 2; max 2 at root, up to 5 on explicit subdirectories)' },
+        { name: 'scope', type: "'worktree' | 'session' | 'all'", required: false, desc: 'Scope when path is omitted (default: worktree)' },
         { name: 'reverse', type: 'boolean', required: false, desc: 'Tail-first inspection for logs (newest errors first)' },
         { name: 'limit', type: 'number', required: false, desc: 'Max ranked chunks to return (default: 5)' }
       ],
-      exampleSnippet: `// Search across files or logs with JIT auto-indexing and intact methods
+      exampleSnippet: `// Search across project files or multiple directories with JIT auto-indexing
 const res = await call_mcp_tool({
-  ServerName: "antigravity-plugin-context-mode_context-mode",
+  ServerName: "context-mode_ctx",
   ToolName: "ctx_search",
   Arguments: {
     queries: ["computeDeltaV"],
-    path: "src/navigation.js"
+    path: ["src/", "../shared-math/"]
   }
 });
 // Hits return: { startLine: 12, endLine: 24, context: "class NavigationService > computeDeltaV", snippet: "..." }`
@@ -897,8 +947,12 @@ Using FTS5 virtual tables with trigram tokenizers for sub-token matching.
       a: 'ctx_search returns complete source code methods, paragraphs, or markdown sections whenever possible (up to 2,048 bytes) instead of chopped snippet fragments. It also includes startLine, endLine, and context (enclosing scope e.g. class FlightComputer > calculateTrajectory()) so the model immediately understands the code structure.'
     },
     {
-      q: 'How does Just-In-Time (JIT) auto-indexing work with ctx_search?',
-      a: 'Whenever an agent or user invokes ctx_search(queries: [...], path: "path/to/target"), Context Mode inspects the target file or directory modification timestamp (mtime). If unindexed or changed on disk, it automatically indexes it Just-In-Time before running the BM25 + Trigram search, eliminating any need for manual indexing commands.'
+      q: 'How does Just-In-Time (JIT) auto-indexing & project isolation work with ctx_search?',
+      a: 'Omitting path searches pre-indexed content strictly within your active project (worktree). Passing path (a file, directory, URL, or array of paths like [".", "../shared-lib"]) automatically indexes unindexed or modified files Just-In-Time while respecting .gitignore, dot-directory, depth (default 2), and scan-byte guards. Use scope: "all" when you intentionally want cross-project results.'
+    },
+    {
+      q: 'How can I customize cutoffs, ignored directories, and database retention?',
+      a: 'Edit ~/.context-mode/context-mode.json (auto-created with defaults) for global settings or add .agents/context-mode.json inside any repository for per-project overrides, with CONTEXT_MODE_* environment variables taking top precedence. By default, unused files expire after 30 days, command outputs/events after 60 days, and database size stays capped at 500 MB via incremental vacuum.'
     },
     {
       q: 'Does Antigravity Context Mode send any files or prompt data over the internet?',
@@ -935,8 +989,8 @@ Using FTS5 virtual tables with trigram tokenizers for sub-token matching.
       {/* Top Announcement Banner with Dynamic Live Version */}
       <div className="bg-gradient-to-r from-emerald-950/80 via-slate-900 to-cyan-950/80 border-b border-emerald-500/20 py-2 px-4 text-center text-xs sm:text-sm font-mono text-emerald-300 flex items-center justify-center gap-2">
         <Sparkles className="w-4 h-4 text-emerald-400 animate-pulse shrink-0" />
-        <span className="font-semibold text-white">v2.0.0 Released:</span>
-        <span className="hidden sm:inline">Multi-Language Semantic Chunking & Intact Method Search!</span>
+        <span className="font-semibold text-white">v{latestVersion} Released:</span>
+        <span className="hidden sm:inline">Project-Scoped Search, Layered JSON Config &amp; Auto-Pruning!</span>
         <code className="bg-emerald-500/10 px-2 py-0.5 rounded text-emerald-200 border border-emerald-500/30 flex items-center gap-1.5 ml-1">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
           npx antigravity-plugin-context-mode install
@@ -1449,7 +1503,7 @@ Using FTS5 virtual tables with trigram tokenizers for sub-token matching.
                 <div className="mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between text-xs text-slate-400 gap-2">
                   <div className="flex items-center gap-2">
                     <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Real-time context reduction rate, volume compression, and interactive SQLite search.</span>
+                    <span>Compact Saved Tokens summary, DB Size health, live search inspector, and collapsible Advanced panel.</span>
                   </div>
                   <a
                     href="https://github.com/Domush/antigravity-plugin-context-mode"
@@ -1882,9 +1936,9 @@ Using FTS5 virtual tables with trigram tokenizers for sub-token matching.
                   <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-mono font-bold mb-4">
                     01
                   </div>
-                  <h3 className="text-lg font-semibold text-white mb-2">Pre-Tool Hook & JIT Auto-Indexing</h3>
+                  <h3 className="text-lg font-semibold text-white mb-2">Pre-Tool Hook &amp; JIT Auto-Indexing</h3>
                   <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                    Intercepts unbounded reads (&gt;8 KB) and unpaged shell commands before prompt bloat. Files and logs up to 50 MB auto-index Just-In-Time on disk change.
+                    Intercepts unbounded reads (&gt;8 KB) and unpaged shell commands before prompt bloat. Files auto-index up to 5× the cutoff (250 KB–2 MB) with .gitignore and scan-size guards.
                   </p>
                   <div className="mt-4 pt-4 border-t border-slate-800 text-xs font-mono text-slate-500">
                     Hook Gate: Enforces cutoff & auto-indexes JIT.
@@ -1908,12 +1962,12 @@ Using FTS5 virtual tables with trigram tokenizers for sub-token matching.
                   <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-mono font-bold mb-4">
                     03
                   </div>
-                  <h3 className="text-lg font-semibold text-white mb-2">SQLite FTS5 Schema v4 (BM25 + Trigram)</h3>
+                  <h3 className="text-lg font-semibold text-white mb-2">SQLite FTS5 Schema v5 (BM25 + Trigram)</h3>
                   <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                    Dual virtual tables with Porter BM25 stemming and trigram sub-token matching, fused via Reciprocal Rank Fusion (RRF) with zero external compilation dependencies.
+                    Project-isolated dual FTS5 tables with Porter BM25 stemming, trigram matching, TTL retention, and incremental auto-vacuum under a 500 MB ceiling.
                   </p>
                   <div className="mt-4 pt-4 border-t border-slate-800 text-xs font-mono text-slate-500">
-                    Engine: Native Node.js DatabaseSync (Schema v4).
+                    Engine: Native Node.js DatabaseSync (Schema v5).
                   </div>
                 </div>
 
