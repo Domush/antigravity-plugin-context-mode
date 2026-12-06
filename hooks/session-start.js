@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { ContextModeStore, formatExemptSummary } from "../lib/store.js";
+import { ContextModeStore, buildStorageDiagnosticHint, formatExemptSummary } from "../lib/store.js";
 import { resolveSharedSessionId, formatBytes, getMaxLineRange, isMainEntrypoint } from "./pre-tool-use.js";
 
 function readStdin() {
@@ -20,7 +20,8 @@ export function buildStatusMessage({
   exemptCategories = [],
   exemptExtensions = [],
   customExtensions = [],
-  isUpdate = false
+  isUpdate = false,
+  warning = null
 } = {}) {
   const cutoffFormatted =
     cutoff === 0
@@ -43,6 +44,10 @@ export function buildStatusMessage({
     `• Search tip: ctx_search defaults to pre-indexed content in the active project; pass path (e.g. "." or ["src", "lib"]) to auto-index unindexed files on disk`
   ];
 
+  if (warning) {
+    lines.push(`• Warning: ${warning}`);
+  }
+
   return lines.join("\n");
 }
 
@@ -53,7 +58,9 @@ async function main() {
     if (rawInput && rawInput.trim()) {
       payload = JSON.parse(rawInput);
     }
-  } catch {}
+  } catch (parseErr) {
+    process.stderr.write(`[context-mode session-start] Failed to parse hook stdin JSON: ${parseErr?.message || String(parseErr)}\n`);
+  }
 
   const cwd = payload.cwd || process.cwd();
   const sessionId = resolveSharedSessionId(payload);
@@ -61,9 +68,11 @@ async function main() {
   let exemptCats = [];
   let exemptExts = [];
   let customExts = [];
+  let storageWarning = null;
 
+  let store = null;
   try {
-    const store = new ContextModeStore({ cwd });
+    store = new ContextModeStore({ cwd });
     store.clearSessionOverrides();
     store.pruneDatabase({ cwd, runVacuum: true });
     cutoff = store.getCutoff(sessionId, cwd);
@@ -74,15 +83,25 @@ async function main() {
     // Save informed configuration signature for this session so PreInvocation stays in sync
     const sig = `${cutoff}:${exemptExts.slice().sort().join(",")}`;
     store.setMeta(`informed_config:session:${sessionId}`, sig);
-    store.close();
-  } catch {}
+  } catch (err) {
+    const codeTag = err?.code ? ` (${err.code})` : "";
+    const msg = err?.message || String(err);
+    const hint = buildStorageDiagnosticHint(err, store?.dbPath || "");
+    storageWarning = `Storage unavailable${codeTag}: ${msg}${hint ? ` — ${hint}` : ""}`;
+    process.stderr.write(`[context-mode session-start] ${storageWarning}\n`);
+  } finally {
+    if (store) {
+      store.close();
+    }
+  }
 
   const message = buildStatusMessage({
     cutoff,
     exemptCategories: exemptCats,
     exemptExtensions: exemptExts,
     customExtensions: customExts,
-    isUpdate: false
+    isUpdate: false,
+    warning: storageWarning
   });
 
   const response = {
@@ -101,7 +120,10 @@ async function main() {
 const isMain = isMainEntrypoint(import.meta.url);
 
 if (isMain) {
-  main().catch(() => {
+  main().catch((err) => {
+    process.stderr.write(
+      `[context-mode session-start] Unexpected hook error in Node ${process.version} (${process.execPath}): ${err?.message || String(err)}\n`
+    );
     process.stdout.write(JSON.stringify({}) + "\n");
   });
 }

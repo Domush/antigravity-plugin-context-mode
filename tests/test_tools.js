@@ -112,3 +112,28 @@ test("Tools suite - ctx_execute, ctx_search (JIT indexing), ctx_stats", async ()
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Tools suite - ctx_doctor returns structured error diagnostics instead of crashing when DB cannot open", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-tools-err-"));
+  const blocker = path.join(tmpDir, "file-blocker");
+  fs.writeFileSync(blocker, "not a directory", "utf8");
+  const badDbPath = path.join(blocker, "nested", "context.db");
+  const brokenStore = new ContextModeStore({ dbPath: badDbPath });
+  const tools = createTools({
+    store: brokenStore,
+    getCwd: () => tmpDir,
+    getSessionId: () => "broken-session"
+  });
+
+  try {
+    const docRes = await tools.ctx_doctor();
+    assert.equal(docRes.doctor.status, "ERROR");
+    assert.equal(docRes.doctor.allOk, false);
+    assert.equal(docRes.doctor.dbPath, badDbPath);
+    assert.ok(docRes.doctor.error && docRes.doctor.error.length > 0);
+    assert.equal(docRes.runtimes.node, process.version);
+  } finally {
+    brokenStore.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

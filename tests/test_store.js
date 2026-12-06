@@ -1,10 +1,10 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { ContextModeStore, normalizeWorktree } from "../lib/store.js";
+import { ContextModeStore, buildStorageDiagnosticHint, normalizeWorktree } from "../lib/store.js";
 import {
   canonicalizeDarwinPath,
   isOutsideWorktree,
@@ -811,6 +811,86 @@ test("macOS darwin path hardening - symlink normalization, non-existent fallback
     // 8. Platform isolation: non-darwin keeps literal comparison
     assert.equal(isOutsideWorktree(appFile, projLink, { platform: "linux" }), true);
   } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("ContextModeStore - doctor real SQLite version, journalMode, TCC hint, error preservation, and non-blocking legacy rmSync warning", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-doctor-diag-"));
+  const healthyDb = path.join(tmpRoot, "healthy.db");
+  const healthyStore = new ContextModeStore({ dbPath: healthyDb });
+
+  try {
+    // 1. Healthy doctor() returns real SQLite version (not Node version) and WAL journal mode
+    const doc = healthyStore.doctor();
+    assert.equal(doc.status, "HEALTHY");
+    assert.equal(doc.allOk, true);
+    assert.match(doc.sqliteVersion, /^\d+\.\d+\.\d+/);
+    assert.notEqual(doc.sqliteVersion, process.versions.node);
+    assert.equal(doc.nodeVersion, process.version);
+    assert.equal(String(doc.journalMode).toLowerCase(), "wal");
+    assert.deepEqual(doc.pragmaWarnings, []);
+    assert.deepEqual(doc.cleanupWarnings, []);
+
+    // 2. Unopenable DB path preserves structured error, dbPath, and error code
+    const blockingFile = path.join(tmpRoot, "not-a-directory");
+    fs.writeFileSync(blockingFile, "blocker", "utf8");
+    const brokenStore = new ContextModeStore({ dbPath: path.join(blockingFile, "sub", "context.db") });
+    const errDoc = brokenStore.doctor();
+    assert.equal(errDoc.status, "ERROR");
+    assert.equal(errDoc.allOk, false);
+    assert.equal(errDoc.dbPath, path.join(blockingFile, "sub", "context.db"));
+    assert.ok(errDoc.error && errDoc.error.length > 0);
+    assert.ok(errDoc.code !== undefined);
+
+    // 3. macOS TCC diagnostic hint strictly scoped to darwin permission/open errors
+    const epermErr = Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    const cantOpenErr = Object.assign(new Error("unable to open database file"), { errcode: "SQLITE_CANTOPEN" });
+    const corruptErr = Object.assign(new Error("database disk image is malformed"), { code: "SQLITE_CORRUPT" });
+
+    const darwinHint = buildStorageDiagnosticHint(epermErr, "/Users/test/.context-mode/context.db", "darwin");
+    assert.ok(darwinHint && darwinHint.includes("Full Disk Access") && darwinHint.includes("CONTEXT_MODE_DB_PATH"));
+    assert.ok(buildStorageDiagnosticHint(cantOpenErr, "/tmp/x.db", "darwin")?.includes("macOS permission/TCC"));
+    assert.equal(buildStorageDiagnosticHint(corruptErr, "/tmp/x.db", "darwin"), null);
+    assert.equal(buildStorageDiagnosticHint(epermErr, "/tmp/x.db", "linux"), null);
+    assert.equal(buildStorageDiagnosticHint(epermErr, "/tmp/x.db", "win32"), null);
+
+    // 4. Legacy DB cleanup rmSync EPERM logs warning and records cleanupWarnings without blocking startup
+    const legacyDb = path.join(tmpRoot, "legacy.db");
+    const rawLegacy = new DatabaseSync(legacyDb);
+    rawLegacy.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('schema_version', '2');");
+    rawLegacy.close();
+
+    const stderrChunks = [];
+    const origRmSync = fs.rmSync.bind(fs);
+    const rmMock = mock.method(fs, "rmSync", (target, opts) => {
+      if (String(target) === `${legacyDb}-wal`) {
+        const err = new Error("Simulated EPERM on wal cleanup");
+        err.code = "EPERM";
+        throw err;
+      }
+      return origRmSync(target, opts);
+    });
+    const stderrMock = mock.method(process.stderr, "write", (chunk) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    });
+
+    const migratedStore = new ContextModeStore({ dbPath: legacyDb });
+    try {
+      const migratedDoc = migratedStore.doctor();
+      assert.equal(migratedDoc.status, "HEALTHY");
+      assert.equal(migratedDoc.schemaVersion, "5");
+      assert.equal(migratedDoc.cleanupWarnings.length, 1);
+      assert.ok(migratedDoc.cleanupWarnings[0].includes("EPERM"));
+      assert.ok(stderrChunks.join("").includes("Failed to remove legacy database file"));
+    } finally {
+      migratedStore.close();
+      rmMock.mock.restore();
+      stderrMock.mock.restore();
+    }
+  } finally {
+    healthyStore.close();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

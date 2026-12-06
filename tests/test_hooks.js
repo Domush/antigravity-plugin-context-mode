@@ -1295,3 +1295,66 @@ test("PreToolUse hook - zsh/bash inspectCommand hardening with quote/escape & re
     fs.rmSync(testDir, { recursive: true, force: true });
   }
 });
+
+test("Hooks - storage failures log diagnostics to stderr and surface session warning while keeping stdout pure JSON", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-hook-diag-"));
+  const blocker = path.join(tmpDir, "not-a-dir");
+  fs.writeFileSync(blocker, "blocker", "utf8");
+  const impossibleDb = path.join(blocker, "nested", "context.db");
+
+  const runHookCapture = (hookPath, payload, env) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [hookPath], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, ...env }
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (c) => (stdout += c));
+      child.stderr.on("data", (c) => (stderr += c));
+      child.on("close", (code) => {
+        if (code !== 0) {
+          return reject(new Error(`Hook exited with code ${code}: ${stderr}`));
+        }
+        try {
+          resolve({ parsed: JSON.parse(stdout), stdout, stderr });
+        } catch (err) {
+          reject(new Error(`Non-JSON hook stdout (${err.message}): ${stdout}`));
+        }
+      });
+      child.stdin.end(JSON.stringify(payload));
+    });
+
+  try {
+    const ss = await runHookCapture(
+      path.resolve("hooks/session-start.js"),
+      { cwd: tmpDir, conversationId: "diag-session" },
+      { CONTEXT_MODE_DB_PATH: impossibleDb }
+    );
+    assert.ok(ss.stderr.includes("[context-mode session-start]"));
+    assert.ok(ss.stderr.includes("Storage unavailable"));
+    const sysMsg = ss.parsed.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(sysMsg.includes("• Warning: Storage unavailable"));
+
+    const pi = await runHookCapture(
+      path.resolve("hooks/pre-invocation.js"),
+      { cwd: tmpDir, conversationId: "diag-session" },
+      { CONTEXT_MODE_DB_PATH: impossibleDb }
+    );
+    assert.deepEqual(pi.parsed, {});
+    assert.ok(pi.stderr.includes("[context-mode pre-invocation]"));
+    assert.ok(pi.stderr.includes("Storage error"));
+
+    const bigTxt = path.join(tmpDir, "big.txt");
+    fs.writeFileSync(bigTxt, "Z".repeat(16 * 1024), "utf8");
+    const ptu = await runHookCapture(
+      path.resolve("hooks/pre-tool-use.js"),
+      { cwd: tmpDir, conversationId: "diag-session", toolCall: { name: "read_file", args: { Path: bigTxt } } },
+      { CONTEXT_MODE_DB_PATH: impossibleDb }
+    );
+    assert.equal(ptu.parsed.decision, "deny");
+    assert.ok(ptu.stderr.includes("[context-mode pre-tool-use]"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

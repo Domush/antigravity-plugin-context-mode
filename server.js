@@ -3,9 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
-import { ContextModeStore } from "./lib/store.js";
-import { createTools } from "./lib/tools.js";
-import { formatToolResultMarkdown } from "./lib/format.js";
+import { formatNodeSqliteError, formatToolResultMarkdown } from "./lib/format.js";
 import { loadPackageVersion, runCli } from "./lib/cli.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,6 +12,19 @@ const pkgVersion = loadPackageVersion(__dirname);
 const cliResult = runCli({ rootDir: __dirname });
 if (cliResult.handled) {
   process.exit(cliResult.exitCode);
+}
+
+// Dynamically load SQLite-dependent modules after CLI handling so unsupported Node (<22.13.0)
+// produces a clear diagnostic with process.version and process.execPath instead of a raw module crash.
+// process.stdin stays paused until readline attaches below, preserving MCP stdio framing and order.
+let ContextModeStore;
+let createTools;
+try {
+  ({ ContextModeStore } = await import("./lib/store.js"));
+  ({ createTools } = await import("./lib/tools.js"));
+} catch (err) {
+  process.stderr.write(formatNodeSqliteError({ err }));
+  process.exit(1);
 }
 
 const store = new ContextModeStore();

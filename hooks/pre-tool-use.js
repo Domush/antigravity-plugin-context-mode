@@ -181,6 +181,12 @@ async function withStore(existingStore, fn) {
   }
 }
 
+function logHookDiagnostic(context, err) {
+  const codeTag = err?.code ? ` (${err.code})` : "";
+  const msg = err?.message || String(err);
+  process.stderr.write(`[context-mode pre-tool-use] ${context}${codeTag}: ${msg}\n`);
+}
+
 /**
  * @param {string|null} [sessionId=null]
  * @param {object|null} [existingStore=null]
@@ -189,7 +195,8 @@ async function withStore(existingStore, fn) {
 export async function getMaxAutoIndexBytes(sessionId = null, existingStore = null, cwd = process.cwd()) {
   try {
     return await withStore(existingStore, (store) => store.getMaxAutoIndexBytes(sessionId, cwd));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to read maxAutoIndexBytes from store", err);
     const cfg = loadConfig({ cwd, env: process.env, createGlobalIfMissing: false });
     if (cfg.maxAutoIndexBytes !== null && cfg.maxAutoIndexBytes !== undefined) {
       return cfg.maxAutoIndexBytes;
@@ -201,7 +208,8 @@ export async function getMaxAutoIndexBytes(sessionId = null, existingStore = nul
 async function isProtectionPaused(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.isPaused(sessionId));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to check pause state from store", err);
     return false;
   }
 }
@@ -214,7 +222,8 @@ async function isProtectionPaused(sessionId = null, existingStore = null) {
 export async function getMaxReadBytes(sessionId = null, existingStore = null, cwd = process.cwd()) {
   try {
     return await withStore(existingStore, (store) => store.getCutoff(sessionId, cwd));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to read maxReadBytes from store", err);
     return loadConfig({ cwd, env: process.env, createGlobalIfMissing: false }).maxReadBytes ?? DEFAULT_MAX_READ_BYTES;
   }
 }
@@ -227,7 +236,8 @@ export async function getMaxReadBytes(sessionId = null, existingStore = null, cw
 export async function getExemptExtensions(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.getExemptExtensions(sessionId));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to read exemptExtensions from store", err);
     return Array.from(BINARY_EXTENSIONS);
   }
 }
@@ -240,7 +250,8 @@ export async function getExemptExtensions(sessionId = null, existingStore = null
 export async function getActiveExemptSummary(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.getExemptSummary(sessionId));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to read exemptSummary from store", err);
     return "prompt attachments in .user_uploaded/";
   }
 }
@@ -452,8 +463,9 @@ async function recordInterception({ sessionId, agent, cwd, toolName, path: targe
         returnedBytes: 0
       });
     });
-  } catch {
-    // Non-blocking: database recording failure must never crash the hook
+  } catch (err) {
+    // Non-blocking: database recording failure must never crash the hook, but must remain visible on stderr
+    logHookDiagnostic("Failed to record interception event", err);
   }
 }
 
@@ -776,7 +788,8 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
   if (ownsStore) {
     try {
       activeStore = new ContextModeStore({ cwd });
-    } catch {
+    } catch (err) {
+      logHookDiagnostic("Failed to initialize ContextModeStore in inspectCommand", err);
       activeStore = null;
     }
   }
@@ -883,7 +896,9 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
                       mtime: Math.round(stat.mtimeMs)
                     });
                     isAutoIndexed = true;
-                  } catch {}
+                  } catch (indexErr) {
+                    logHookDiagnostic(`Auto-index skipped for '${targetPath}'`, indexErr);
+                  }
                 }
 
                 let reason = "";
@@ -968,7 +983,8 @@ async function main() {
   let store = null;
   try {
     store = new ContextModeStore({ cwd });
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to initialize ContextModeStore", err);
     store = null;
   }
 
@@ -1035,7 +1051,9 @@ async function main() {
                     mtime: Math.round(stat.mtimeMs)
                   });
                   isAutoIndexed = true;
-                } catch {}
+                } catch (indexErr) {
+                  logHookDiagnostic(`Auto-index skipped for '${targetPath}'`, indexErr);
+                }
               }
 
               let reason = "";
@@ -1146,7 +1164,8 @@ export function isMainEntrypoint(metaUrl, argv1 = process.argv[1]) {
 const isMain = isMainEntrypoint(import.meta.url);
 
 if (isMain) {
-  main().catch(() => {
+  main().catch((err) => {
+    logHookDiagnostic(`Unhandled hook error in Node ${process.version} (${process.execPath})`, err);
     process.stdout.write(JSON.stringify({ decision: "allow" }) + "\n");
     process.exit(0);
   });
