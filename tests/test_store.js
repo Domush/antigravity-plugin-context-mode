@@ -5,6 +5,12 @@ import path from "node:path";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { ContextModeStore, normalizeWorktree } from "../lib/store.js";
+import {
+  canonicalizeDarwinPath,
+  isOutsideWorktree,
+  isRootLikeDirectory,
+  resolveFilePath
+} from "../lib/search-helpers.js";
 
 test("ContextModeStore - initialization, FTS5 schema, indexing, and RRF search", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-test-"));
@@ -712,6 +718,99 @@ test("ContextModeStore - scan depth guards, dot/ignored dirs, maxScanBytes guard
     assert.ok(pruneRes.deletedEvents >= 1);
   } finally {
     store.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("macOS darwin path hardening - symlink normalization, non-existent fallback, escape rejection, APFS case & NFC", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-darwin-paths-"));
+  try {
+    const realRoot = fs.realpathSync.native ? fs.realpathSync.native(tmpRoot) : fs.realpathSync(tmpRoot);
+    const projReal = path.join(realRoot, "MyProj");
+    const projSibling = path.join(realRoot, "MyProj2");
+    const outsideDir = path.join(realRoot, "outside");
+    fs.mkdirSync(path.join(projReal, "src"), { recursive: true });
+    fs.mkdirSync(projSibling, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+
+    const appFile = path.join(projReal, "src", "Main.CPP");
+    const outsideSecret = path.join(outsideDir, "secret.ts");
+    const siblingFile = path.join(projSibling, "other.ts");
+    fs.writeFileSync(appFile, "int main() { return 0; }\n", "utf8");
+    fs.writeFileSync(outsideSecret, "export const secret = true;\n", "utf8");
+    fs.writeFileSync(siblingFile, "export const sibling = true;\n", "utf8");
+
+    // Simulate macOS /tmp -> /private/tmp style symlinked workspace root
+    const projLink = path.join(realRoot, "proj-link");
+    const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+    fs.symlinkSync(projReal, projLink, dirLinkType);
+
+    // 1. Cross-symlink workspace vs target normalization (both directions)
+    assert.equal(isOutsideWorktree(appFile, projLink, { platform: "darwin" }), false);
+    assert.equal(resolveFilePath(appFile, projLink, { platform: "darwin" }), "src/Main.CPP");
+    assert.equal(isOutsideWorktree(path.join(projLink, "src", "Main.CPP"), projReal, { platform: "darwin" }), false);
+    assert.equal(resolveFilePath(path.join(projLink, "src", "Main.CPP"), projReal, { platform: "darwin" }), "src/Main.CPP");
+    assert.equal(isRootLikeDirectory(projReal, projLink, { platform: "darwin" }), true);
+
+    // 2. Non-existent nested file under symlinked workspace must NOT throw ENOENT
+    const missingNested = path.join(projReal, "future", "nested", "new_file.ts");
+    assert.equal(isOutsideWorktree(missingNested, projLink, { platform: "darwin" }), false);
+    assert.equal(resolveFilePath(missingNested, projLink, { platform: "darwin" }), "future/nested/new_file.ts");
+
+    // 3. Symlink escape (directory symlink + file/dangling symlinks on POSIX) must be rejected as outside
+    const escapeDirLink = path.join(projReal, "escape-dir");
+    fs.symlinkSync(outsideDir, escapeDirLink, dirLinkType);
+    assert.equal(isOutsideWorktree(path.join(escapeDirLink, "secret.ts"), projReal, { platform: "darwin" }), true);
+    assert.ok(path.isAbsolute(resolveFilePath(path.join(escapeDirLink, "secret.ts"), projReal, { platform: "darwin" })));
+
+    if (process.platform !== "win32") {
+      const escapeFileLink = path.join(projReal, "escape.ts");
+      const danglingEscapeLink = path.join(projReal, "dangling-escape.ts");
+      fs.symlinkSync(outsideSecret, escapeFileLink);
+      fs.symlinkSync(path.join(outsideDir, "does-not-exist.ts"), danglingEscapeLink);
+
+      assert.equal(isOutsideWorktree(escapeFileLink, projReal, { platform: "darwin" }), true);
+      assert.ok(path.isAbsolute(resolveFilePath(escapeFileLink, projReal, { platform: "darwin" })));
+      assert.equal(isOutsideWorktree(danglingEscapeLink, projReal, { platform: "darwin" }), true);
+    }
+
+    // 4. Prefix-collision sibling directory must be rejected as outside
+    assert.equal(isOutsideWorktree(siblingFile, projReal, { platform: "darwin" }), true);
+
+    // 5. Real /tmp -> /private/tmp check on macOS host
+    if (process.platform === "darwin" && fs.existsSync("/tmp") && fs.existsSync("/private/tmp")) {
+      const macTmpDir = fs.mkdtempSync("/tmp/ctxm-private-check-");
+      try {
+        const privatePath = path.join("/private", macTmpDir.slice(1), "src", "index.ts");
+        assert.equal(isOutsideWorktree(privatePath, macTmpDir, { platform: "darwin" }), false);
+        assert.equal(resolveFilePath(privatePath, macTmpDir, { platform: "darwin" }), "src/index.ts");
+        assert.equal(isOutsideWorktree(privatePath, macTmpDir, { platform: "linux" }), true);
+      } finally {
+        fs.rmSync(macTmpDir, { recursive: true, force: true });
+      }
+    }
+
+    // 6. NFD vs NFC Unicode filename normalization on darwin
+    const nfdName = "cafe\u0301.ts";
+    const nfcName = "caf\u00e9.ts";
+    const nfdPath = path.join(projReal, nfdName);
+    fs.writeFileSync(nfdPath, "export const cafe = 1;\n", "utf8");
+    const resolvedNfd = resolveFilePath(nfdPath, projLink, { platform: "darwin" });
+    const resolvedNfc = resolveFilePath(path.join(projLink, nfcName), projReal, { platform: "darwin" });
+    assert.equal(resolvedNfd, nfcName);
+    assert.equal(resolvedNfc, nfcName);
+    assert.equal(canonicalizeDarwinPath(nfdPath), canonicalizeDarwinPath(path.join(projLink, nfcName)));
+
+    // 7. APFS case-insensitive path matching when host filesystem is case-insensitive
+    const upperProbe = path.join(realRoot, "MYPROJ", "SRC", "main.cpp");
+    if (process.platform === "darwin" && fs.existsSync(upperProbe)) {
+      assert.equal(isOutsideWorktree(upperProbe, projReal, { platform: "darwin" }), false);
+      assert.equal(resolveFilePath(upperProbe, projReal, { platform: "darwin" }), "src/Main.CPP");
+    }
+
+    // 8. Platform isolation: non-darwin keeps literal comparison
+    assert.equal(isOutsideWorktree(appFile, projLink, { platform: "linux" }), true);
+  } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
