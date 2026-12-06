@@ -164,10 +164,11 @@ test("runCli - global and workspace install/uninstall in isolated temp directori
     // Global install fallback to HOME
     const homeFb = execCli({ argv: ["install", "--global"], rootDir: bundleDir, cwd: tmpRoot, env: { HOME: tmpAltHome } });
     assert.deepEqual(homeFb.res, { handled: true, exitCode: 0 });
-    assert.equal(
-      fs.existsSync(path.join(tmpAltHome, ".gemini", "config", "plugins", PLUGIN_DIR_NAME, "server.js")),
-      true
-    );
+    const altServerJs = path.join(tmpAltHome, ".gemini", "config", "plugins", PLUGIN_DIR_NAME, "server.js");
+    assert.equal(fs.existsSync(altServerJs), true);
+    if (process.platform !== "win32") {
+      assert.ok((fs.statSync(altServerJs).mode & 0o111) !== 0, "Expected installed server.js to be executable on POSIX");
+    }
 
     // Workspace install and uninstall without USERPROFILE/HOME
     const wsInst = execCli({ argv: ["install", "--workspace"], rootDir: bundleDir, cwd: tmpWorkspace, env: {} });

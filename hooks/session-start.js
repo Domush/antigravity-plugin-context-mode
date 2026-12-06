@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isExecutedAsMain } from "../lib/platform.js";
 import { ContextModeStore, formatExemptSummary } from "../lib/store.js";
 import { resolveSharedSessionId, formatBytes, getMaxLineRange } from "./pre-tool-use.js";
 
@@ -12,6 +11,9 @@ function readStdin() {
       data += chunk;
     });
     process.stdin.on("end", () => {
+      resolve(data);
+    });
+    process.stdin.on("error", () => {
       resolve(data);
     });
   });
@@ -100,13 +102,7 @@ async function main() {
   process.stdout.write(JSON.stringify(response) + "\n");
 }
 
-const isMain = Boolean(
-  process.argv[1] &&
-    path.resolve(fileURLToPath(import.meta.url)).toLowerCase() ===
-      path.resolve(process.argv[1]).toLowerCase()
-);
-
-if (isMain) {
+if (isExecutedAsMain(import.meta.url, process.argv[1])) {
   main().catch(() => {
     process.stdout.write(JSON.stringify({}) + "\n");
   });

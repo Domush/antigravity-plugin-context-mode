@@ -2,6 +2,15 @@
 
 All notable changes to `antigravity-plugin-context-mode` will be documented in this file.
 
+## [2.1.1] - 2026-12-06
+
+### Improved
+- **Full macOS & Linux Cross-Platform Support**:
+  - Updated the built-in dashboard sidecar to discover the Antigravity sidecar runtime dynamically across Windows, macOS, and Linux and detect host app sessions natively on each platform.
+  - Enhanced file URI handling, symlinked plugin execution, and terminal command checks (`cat`, bounded `tail`, and shell flags) for reliable hook protection on macOS and Linux.
+  - Improved sandboxed script execution on macOS and Linux with POSIX-compatible shell selection, `pwsh` and `python3`/`python` support, process-group timeout cleanup, and complete output flushing.
+  - Added workspace `rootUri` initialization support and POSIX executable permission handling during CLI installation.
+
 ## [2.1.0] - 2026-12-05
 
 ### Improved

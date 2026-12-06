@@ -7,6 +7,7 @@ import { ContextModeStore } from "./lib/store.js";
 import { createTools } from "./lib/tools.js";
 import { formatToolResultMarkdown } from "./lib/format.js";
 import { loadPackageVersion, runCli } from "./lib/cli.js";
+import { fileUriToPath } from "./lib/platform.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgVersion = loadPackageVersion(__dirname);
@@ -246,6 +247,14 @@ rl.on("line", async (line) => {
           }
           if (params?.rootPath !== undefined) {
             currentCwd = params.rootPath;
+          } else if (typeof params?.rootUri === "string" && params.rootUri.trim().length > 0) {
+            currentCwd = fileUriToPath(params.rootUri);
+          } else if (
+            Array.isArray(params?.workspaceFolders) &&
+            typeof params.workspaceFolders[0]?.uri === "string" &&
+            params.workspaceFolders[0].uri.trim().length > 0
+          ) {
+            currentCwd = fileUriToPath(params.workspaceFolders[0].uri);
           }
           if (params?.sessionId !== undefined) {
             currentSessionId = params.sessionId.trim();

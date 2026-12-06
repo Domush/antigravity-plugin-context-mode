@@ -1082,6 +1082,29 @@ test("PreToolUse hook - adaptive getMaxLineRange and hardened run_command bypass
     // curl with '>' inside quoted header must not bypass stdout check
     const resCurlQuote = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: 'curl -H "X-Note: >" https://example.com/huge.txt' } } }, env);
     assert.equal(resCurlQuote.decision, "deny");
+
+    // Bounded POSIX tail pipes and leading cat flags work cleanly
+    const resTailBounded = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cat "${hugeLog}" | tail -n 20` } } }, env);
+    assert.equal(resTailBounded.decision, "allow");
+
+    // tail -f and tail -n +1 must NOT bypass
+    const resTailFollow = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cat "${hugeLog}" | tail -f` } } }, env);
+    assert.equal(resTailFollow.decision, "deny");
+    const resTailFromStart = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cat "${hugeLog}" | tail -n +1` } } }, env);
+    assert.equal(resTailFromStart.decision, "deny");
+
+    // cat -n on small file resolves the file rather than misparsing '-n' as path
+    const smallFile = path.join(testDir, "small.log");
+    fs.writeFileSync(smallFile, "ok\n");
+    const resCatFlag = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: `cat -n "${smallFile}"` } } }, env);
+    assert.equal(resCatFlag.decision, "allow");
+
+    // Hook invoked through symlinked plugin directory must still execute main() and deny oversized read
+    const linkRoot = path.join(testDir, "symlinked-plugin");
+    fs.symlinkSync(path.resolve("."), linkRoot, process.platform === "win32" ? "junction" : "dir");
+    const linkedHook = path.join(linkRoot, "hooks", "pre-tool-use.js");
+    const resLinked = await runHook(linkedHook, { cwd: testDir, toolCall: { name: "read_file", args: { Path: hugeLog } } }, env);
+    assert.equal(resLinked.decision, "deny");
   } finally {
     fs.rmSync(testDir, { recursive: true, force: true });
   }

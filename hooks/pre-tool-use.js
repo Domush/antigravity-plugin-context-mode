@@ -3,8 +3,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { computeDefaultAutoIndexBytes, loadConfig } from "../lib/config.js";
+import { fileUriToPath, isExecutedAsMain } from "../lib/platform.js";
 
 export const DEFAULT_MAX_READ_BYTES = 8192; // 8 KB default cutoff
 export const DEFAULT_MAX_LINE_RANGE = 200; // 200 lines max un-indexed slice
@@ -220,21 +220,10 @@ export function cleanStringArg(val) {
 }
 
 export function cleanFilePath(val) {
-  let p = cleanStringArg(val);
-  if (!p) return "";
-  // Strip file URI prefix
-  if (p.startsWith("file:///")) {
-    p = p.slice(8);
-  } else if (p.startsWith("file://")) {
-    p = p.slice(7);
-  }
-  try {
-    p = decodeURIComponent(p);
-  } catch {}
-  // Strip trailing line anchor (e.g. #L1-L20)
-  p = p.replace(/#L\d+(-L\d+)?$/i, "");
-  // Normalize Windows slashes
-  return path.normalize(p.trim());
+  const cleaned = cleanStringArg(val);
+  if (!cleaned) return "";
+  const p = fileUriToPath(cleaned);
+  return p ? path.normalize(p.trim()) : "";
 }
 
 export function parseLineArg(val) {
@@ -395,6 +384,9 @@ function readStdin() {
     process.stdin.on("end", () => {
       resolve(data);
     });
+    process.stdin.on("error", () => {
+      resolve(data);
+    });
   });
 }
 
@@ -451,7 +443,7 @@ function stripQuotedStrings(segment) {
 }
 
 const BOUNDED_PIPE_LIMITER_RE =
-  /\|\s*(?:head\b|more\b|(?:Select-Object|select)\s+(?:-[a-zA-Z]+\s+)*(?:-First|-Last)\s+\d+)/i;
+  /\|\s*(?:head\b|tail\s+(?:-[nc]\s+\d+|-\d+\b|--lines=\d+|--bytes=\d+)(?=\s|$)|more\b|(?:Select-Object|select)\s+(?:-[a-zA-Z]+\s+)*(?:-First|-Last)\s+\d+)/i;
 
 function isSafeCommandSegment(segment) {
   if (!segment) return true;
@@ -655,9 +647,14 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
       // 3. Raw file dump utilities (cat, type, Get-Content, gc)
       const printMatch = seg.match(/^\s*(?:[^\s;|&]*[/\\])?(cat|type|Get-Content|gc)(\.exe)?\b/i);
       if (printMatch) {
-        // Extract target argument
-        const argMatch = seg.match(/(?:[^\s;|&]*[/\\])?(?:cat|type|Get-Content|gc)(?:\.exe)?(?:\s+(?:-Path|-LiteralPath))?\s+["']?([^"'\r\n;|]+)["']?/i);
-        const rawTarget = argMatch && argMatch[1] ? argMatch[1].trim() : "";
+        const lineHint = (limit) =>
+          process.platform === "win32"
+            ? `(<= ${limit} lines, e.g. -Head <lines> or '| Select-Object -First <lines>')`
+            : `(<= ${limit} lines, e.g. '| head -n <lines>')`;
+
+        // Extract target argument (skipping optional leading flags like -n, -Raw, -Path, --)
+        const argMatch = seg.match(/(?:[^\s;|&]*[/\\])?(?:cat|type|Get-Content|gc)(?:\.exe)?(?:\s+(?:--(?=\s)|-[A-Za-z]+))*\s+(?:["']([^"'\r\n]+)["']|([^\s"'\r\n;|]+))/i);
+        const rawTarget = argMatch ? (argMatch[1] || argMatch[2] || "").trim() : "";
 
         // Wildcard dump (e.g. cat *.log, Get-Content *)
         if (rawTarget.includes("*") || rawTarget.includes("?")) {
@@ -665,7 +662,7 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
             shouldDeny: true,
             reason:
               `[context-mode protection] Wildcard file dump ('${rawTarget}') risks flooding the context window. ` +
-              `Please use 'ctx_execute' or limit output to only the needed lines (<= ${maxLineRange} lines, e.g. '| Select-Object -First <lines>').`,
+              `Please use 'ctx_execute' or limit output to only the needed lines ${lineHint(maxLineRange)}.`,
             size: 32768,
             targetPath: rawTarget
           };
@@ -684,12 +681,12 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
               }
 
               const stat = fs.statSync(absPath);
-              const effectiveMaxReadBytes = resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext });
-              const effectiveMaxLineRange = getMaxLineRange(effectiveMaxReadBytes);
+              const effectiveMaxReadBytes = resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext, cwd });
+              const effectiveMaxLineRange = getMaxLineRange(effectiveMaxReadBytes, cwd);
 
               // Dynamic cutoff check against active setting (including CONTEXT_MODE_SOURCE_MAX_BYTES)
               if (effectiveMaxReadBytes > 0 && stat.size > effectiveMaxReadBytes) {
-                const maxAutoIndexBytes = await getMaxAutoIndexBytes(sessionId, activeStore);
+                const maxAutoIndexBytes = await getMaxAutoIndexBytes(sessionId, activeStore, cwd);
                 const targetPath = resolveFilePath(absPath, cwd) || cleanTarget;
 
                 let isAutoIndexed = false;
@@ -716,12 +713,12 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
                     `[context-mode protection: auto-indexed] Command attempts an un-paged dump of '${cleanTarget}' (${formatBytes(stat.size)}), ` +
                     `exceeding the active ${formatBytes(effectiveMaxReadBytes)} context limit. ` +
                     `The file has been automatically indexed into Context Mode. ` +
-                    `Query it with 'ctx_search(queries: [...], path: "${targetPath}")' or limit output to only needed lines (<= ${effectiveMaxLineRange} lines, e.g. -Head <lines> or '| Select-Object -First <lines>').`;
+                    `Query it with 'ctx_search(queries: [...], path: "${targetPath}")' or limit output to only needed lines ${lineHint(effectiveMaxLineRange)}.`;
                 } else {
                   reason =
                     `[context-mode protection] Command attempts an un-paged dump of '${cleanTarget}' (${formatBytes(stat.size)}), ` +
                     `exceeding the active ${formatBytes(effectiveMaxReadBytes)} context limit. ` +
-                    `Please use 'ctx_execute' or limit output to only needed lines (<= ${effectiveMaxLineRange} lines, e.g. -Head <lines> or '| Select-Object -First <lines>').`;
+                    `Please use 'ctx_execute' or limit output to only needed lines ${lineHint(effectiveMaxLineRange)}.`;
                 }
 
                 return {
@@ -742,7 +739,7 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
             shouldDeny: true,
             reason:
               `[context-mode protection] Command matches an un-paged file dump ('${rawTarget}') that could flood the context window. ` +
-              `Please use 'ctx_execute' or limit output to only needed lines (<= ${maxLineRange} lines, e.g. '| Select-Object -First <lines>' or '| head -n <lines>').`,
+              `Please use 'ctx_execute' or limit output to only needed lines ${lineHint(maxLineRange)}.`,
             size: 32768,
             targetPath: cleanTarget || rawTarget
           };
@@ -948,13 +945,7 @@ async function main() {
   }
 }
 
-const isMain = Boolean(
-  process.argv[1] &&
-    path.resolve(fileURLToPath(import.meta.url)).toLowerCase() ===
-      path.resolve(process.argv[1]).toLowerCase()
-);
-
-if (isMain) {
+if (isExecutedAsMain(import.meta.url, process.argv[1])) {
   main().catch(() => {
     process.stdout.write(JSON.stringify({ decision: "allow" }) + "\n");
     process.exit(0);

@@ -124,7 +124,7 @@ Once installed, Context Mode provides 7 specialized tools under `context-mode_ct
 
 | Tool | What It Does |
 | :--- | :--- |
-| **`ctx_execute`** | Runs sandboxed Node.js, Python, or PowerShell scripts to inspect files and extract answers without context dumps. |
+| **`ctx_execute`** | Runs sandboxed Node.js, Python, PowerShell, or Shell scripts across Windows, macOS, and Linux to inspect files and extract answers without context dumps. |
 | **`ctx_search`** | Searches pre-indexed workspace content by default, or auto-indexes files, directories, path arrays, and URLs Just-In-Time using local SQLite FTS5 BM25 + Trigram RRF. |
 | **`ctx_batch`** | Runs multiple terminal commands in batch and indexes the combined output. |
 | **`ctx_stats`** | Displays a formatted context savings report and token metrics. |

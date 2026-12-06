@@ -5,6 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import readline from "node:readline";
+import { pathToFileURL } from "node:url";
 
 async function withMcpServer(fn) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-mcp-"));
@@ -397,5 +398,40 @@ test("MCP Server - negative-path JSON-RPC protocol validation", async () => {
     const unknownMethodRes = await waitForResponse(43);
     assert.equal(unknownMethodRes.error.code, -32601);
     assert.equal(unknownMethodRes.error.message, "Method not found: unknown/method");
+  });
+});
+
+test("MCP Server - initialize accepts rootUri when rootPath is omitted", async () => {
+  await withMcpServer(async ({ tmpDir, send, waitForResponse }) => {
+    const uriDir = path.join(tmpDir, "uri-proj");
+    fs.mkdirSync(uriDir, { recursive: true });
+    fs.writeFileSync(path.join(uriDir, "hello.txt"), "ROOT_URI_TOKEN_987\n", "utf8");
+
+    send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        rootUri: pathToFileURL(uriDir).href,
+        sessionId: "mcp-root-uri"
+      }
+    });
+    const initRes = await waitForResponse(1);
+    assert.equal(initRes.result.serverInfo.name, "context-mode");
+
+    send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "ctx_search",
+        arguments: { queries: ["ROOT_URI_TOKEN_987"], path: "hello.txt" }
+      }
+    });
+    const searchRes = await waitForResponse(2);
+    assert.equal(searchRes.result.isError, false);
+    const md = searchRes.result.content[0].text;
+    assert.ok(md.includes("- **Matches:** 1 of 1"), `Expected hit via rootUri cwd, got:\n${md}`);
   });
 });

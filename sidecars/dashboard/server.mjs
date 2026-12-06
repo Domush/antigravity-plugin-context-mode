@@ -1,10 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import os from "node:os";
-import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { computePreviewLimitBytes } from "../../lib/config.js";
+import { detectAppStartTime, loadSidecarSdk } from "../../lib/platform.js";
 import { ContextModeStore, FILE_CATEGORIES } from "../../lib/store.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -25,18 +24,7 @@ function getRenderedHtml() {
   return raw.replace('id="dashboard-version">--</span>', `id="dashboard-version">v${ver}</span>`);
 }
 
-let appStartTime = null;
-try {
-  const out = execSync(
-    'powershell -NoProfile -Command "(Get-Process -Name language_server, Antigravity | Measure-Object -Property StartTime -Minimum).Minimum.ToUniversalTime().ToString(\'yyyy-MM-ddTHH:mm:ss.fffZ\')"',
-    { encoding: "utf8", timeout: 3000 }
-  );
-  const ts = new Date(out.trim()).getTime();
-  if (!Number.isNaN(ts) && ts > 0) appStartTime = ts;
-} catch {}
-if (!appStartTime) {
-  appStartTime = Date.now() - Math.round(process.uptime() * 1000);
-}
+const appStartTime = detectAppStartTime();
 
 // Clear session-level overrides on app session restart
 try {
@@ -119,22 +107,7 @@ function getStatsPayload(data, defaultConvId = "default") {
   return stats;
 }
 
-let SidecarApp = null;
-let ResponseClass = null;
-
-try {
-  const sdkModule = await import("file:///C:/Users/domus/.gemini/config/node_modules/sidecar_sdk/index.mjs");
-  SidecarApp = sdkModule.SidecarApp;
-  ResponseClass = sdkModule.Response;
-} catch {
-  try {
-    const sdkModule = await import("sidecar_sdk");
-    SidecarApp = sdkModule.SidecarApp;
-    ResponseClass = sdkModule.Response;
-  } catch {
-    // Standalone fallback
-  }
-}
+const { SidecarApp, ResponseClass } = await loadSidecarSdk({ baseDir: __dirname });
 
 const isSidecarEnv = Boolean(
   process.env.ANTIGRAVITY_LS_ADDRESS &&

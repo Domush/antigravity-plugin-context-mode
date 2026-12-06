@@ -2,7 +2,7 @@
   "name": "context-mode",
   "displayName": "Context Mode",
   "description": "Context window protection for Antigravity: local SQLite FTS5 search, sandboxed execution, and lifecycle hook gating against token bloat.",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "author": "Phillip Webber <github@webbsense.com>",
   "repository": {
     "type": "git",
