@@ -8,7 +8,7 @@ import {
   inferFenceLang,
   escapeMdCell
 } from "../lib/markdown.js";
-import { formatToolResultMarkdown } from "../lib/format.js";
+import { formatNodeSqliteError, formatToolResultMarkdown } from "../lib/format.js";
 
 const KNOWN_TOOLS = [
   "ctx_execute",
@@ -446,4 +446,51 @@ test("formatToolResultMarkdown - KNOWN_TOOLS plain-object negative paths and nul
     const nullProtoMd = formatToolResultMarkdown(toolName, nullProto);
     assert.ok(nullProtoMd.startsWith(`## ${toolName}`), `Expected heading for null-proto ${toolName}`);
   }
+});
+
+test("formatDoctor & formatNodeSqliteError - renders SQLite version, journal mode, error code, hints, and Node >=22.13.0 diagnostic", () => {
+  const md = formatToolResultMarkdown("ctx_doctor", {
+    doctor: {
+      status: "ERROR",
+      allOk: false,
+      code: "EPERM",
+      error: "operation not permitted",
+      hint: "Grant Full Disk Access or set CONTEXT_MODE_DB_PATH.",
+      dbPath: "/Users/alice/.context-mode/context.db",
+      sqliteVersion: "3.50.0",
+      journalMode: "wal",
+      pragmaWarnings: ["PRAGMA journal_mode=WAL: readonly"],
+      cleanupWarnings: ["Failed to remove legacy database file (EPERM)"]
+    },
+    runtimes: { node: "v22.23.5", platform: "darwin", arch: "arm64" }
+  });
+  assert.ok(md.includes("- **Error:** operation not permitted"));
+  assert.ok(md.includes("- **Error Code:** `EPERM`"));
+  assert.ok(md.includes("- **Hint:** Grant Full Disk Access or set CONTEXT_MODE_DB_PATH."));
+  assert.ok(md.includes("- **SQLite Version:** 3.50.0"));
+  assert.ok(md.includes("- **Journal Mode:** wal"));
+  assert.ok(md.includes("- **PRAGMA Warnings:** PRAGMA journal_mode=WAL: readonly"));
+  assert.ok(md.includes("- **Cleanup Warnings:** Failed to remove legacy database file (EPERM)"));
+
+  const sqliteErr = Object.assign(new Error("No such built-in module: node:sqlite"), {
+    code: "ERR_UNKNOWN_BUILTIN_MODULE"
+  });
+  const msg = formatNodeSqliteError({
+    err: sqliteErr,
+    nodeVersion: "v20.18.0",
+    execPath: "/usr/local/bin/node"
+  });
+  assert.ok(msg.includes("v20.18.0"));
+  assert.ok(msg.includes("/usr/local/bin/node"));
+  assert.ok(msg.includes(">= 22.13.0"));
+  assert.ok(msg.includes("ERR_UNKNOWN_BUILTIN_MODULE"));
+
+  const genericMsg = formatNodeSqliteError({
+    err: new Error("disk failure"),
+    nodeVersion: "v22.23.5",
+    execPath: "/opt/homebrew/bin/node"
+  });
+  assert.ok(genericMsg.includes("v22.23.5"));
+  assert.ok(genericMsg.includes("/opt/homebrew/bin/node"));
+  assert.ok(genericMsg.includes("disk failure"));
 });

@@ -96,11 +96,73 @@ export function isMinifiedSourceFile(filePath) {
   return /\.min\.(js|mjs|cjs|css)$/i.test(path.basename(filePath || ""));
 }
 
+function isRelativePathOutside(rel) {
+  return rel === ".." || rel.startsWith(`..${path.sep}`) || rel.startsWith("../") || path.isAbsolute(rel);
+}
+
+/**
+ * Checks whether absPath resolves via symlink to a minified bundle or escapes the
+ * workspace root (e.g. an in-workspace symlink pointing outside cwd).
+ * Keeps fast-path zero-SQLite by using only node:fs and node:path.
+ */
+function isSourceAllowlistBlockedBySymlink(absPath, cwd) {
+  if (!absPath) return false;
+  const realpathFn = fs.realpathSync.native || fs.realpathSync;
+  let realPath;
+  try {
+    realPath = realpathFn(absPath);
+  } catch {
+    return false;
+  }
+
+  // Prevent bypassing minified exclusion via a non-minified symlink (e.g. alias.ts -> bundle.min.js)
+  if (isMinifiedSourceFile(realPath)) {
+    return true;
+  }
+
+  if (!cwd) return false;
+  const normCwd = path.resolve(cwd);
+  let realCwd = normCwd;
+  try {
+    realCwd = realpathFn(normCwd);
+  } catch {
+    // Fall back to resolved cwd if cwd itself does not exist
+  }
+
+  const realRel = path.relative(realCwd.normalize("NFC"), realPath.normalize("NFC"));
+  if (!isRelativePathOutside(realRel)) {
+    return false;
+  }
+
+  // Target resolves outside workspace; block allowlist if the path appeared to live inside workspace
+  const litRel = path.relative(normCwd, absPath);
+  if (!isRelativePathOutside(litRel)) {
+    return true;
+  }
+
+  try {
+    const realParent = realpathFn(path.dirname(absPath));
+    const parentRel = path.relative(realCwd.normalize("NFC"), realParent.normalize("NFC"));
+    if (!isRelativePathOutside(parentRel)) {
+      return true;
+    }
+  } catch {
+    // Parent cannot be resolved; treat as non-escaping external path
+  }
+
+  return false;
+}
+
 /** Resolves the effective byte cutoff for a file, honoring sourceMaxBytes for non-minified source files */
 export function resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext, env = process.env, cwd = process.cwd() }) {
   if (maxReadBytes === 0) return 0;
   const sourceMaxBytes = getSourceMaxBytes(env, cwd);
-  if (sourceMaxBytes !== null && isSourceCodeExtension(ext, env, cwd) && !isMinifiedSourceFile(absPath)) {
+  if (
+    sourceMaxBytes !== null &&
+    isSourceCodeExtension(ext, env, cwd) &&
+    !isMinifiedSourceFile(absPath) &&
+    !isSourceAllowlistBlockedBySymlink(absPath, cwd)
+  ) {
     return Math.max(maxReadBytes, sourceMaxBytes);
   }
   return maxReadBytes;
@@ -119,6 +181,12 @@ async function withStore(existingStore, fn) {
   }
 }
 
+function logHookDiagnostic(context, err) {
+  const codeTag = err?.code ? ` (${err.code})` : "";
+  const msg = err?.message || String(err);
+  process.stderr.write(`[context-mode pre-tool-use] ${context}${codeTag}: ${msg}\n`);
+}
+
 /**
  * @param {string|null} [sessionId=null]
  * @param {object|null} [existingStore=null]
@@ -127,7 +195,8 @@ async function withStore(existingStore, fn) {
 export async function getMaxAutoIndexBytes(sessionId = null, existingStore = null, cwd = process.cwd()) {
   try {
     return await withStore(existingStore, (store) => store.getMaxAutoIndexBytes(sessionId, cwd));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to read maxAutoIndexBytes from store", err);
     const cfg = loadConfig({ cwd, env: process.env, createGlobalIfMissing: false });
     if (cfg.maxAutoIndexBytes !== null && cfg.maxAutoIndexBytes !== undefined) {
       return cfg.maxAutoIndexBytes;
@@ -139,7 +208,8 @@ export async function getMaxAutoIndexBytes(sessionId = null, existingStore = nul
 async function isProtectionPaused(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.isPaused(sessionId));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to check pause state from store", err);
     return false;
   }
 }
@@ -152,7 +222,8 @@ async function isProtectionPaused(sessionId = null, existingStore = null) {
 export async function getMaxReadBytes(sessionId = null, existingStore = null, cwd = process.cwd()) {
   try {
     return await withStore(existingStore, (store) => store.getCutoff(sessionId, cwd));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to read maxReadBytes from store", err);
     return loadConfig({ cwd, env: process.env, createGlobalIfMissing: false }).maxReadBytes ?? DEFAULT_MAX_READ_BYTES;
   }
 }
@@ -165,7 +236,8 @@ export async function getMaxReadBytes(sessionId = null, existingStore = null, cw
 export async function getExemptExtensions(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.getExemptExtensions(sessionId));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to read exemptExtensions from store", err);
     return Array.from(BINARY_EXTENSIONS);
   }
 }
@@ -178,7 +250,8 @@ export async function getExemptExtensions(sessionId = null, existingStore = null
 export async function getActiveExemptSummary(sessionId = null, existingStore = null) {
   try {
     return await withStore(existingStore, (store) => store.getExemptSummary(sessionId));
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to read exemptSummary from store", err);
     return "prompt attachments in .user_uploaded/";
   }
 }
@@ -222,18 +295,28 @@ export function cleanStringArg(val) {
 export function cleanFilePath(val) {
   let p = cleanStringArg(val);
   if (!p) return "";
-  // Strip file URI prefix
+  // Strip trailing line anchor before URI decoding (e.g. #L1-L20)
+  p = p.replace(/#L\d+(-L\d+)?$/i, "");
+  // Strip file URI prefix while preserving leading '/' on POSIX paths
+  let wasTripleSlashFileUri = false;
   if (p.startsWith("file:///")) {
     p = p.slice(8);
+    wasTripleSlashFileUri = true;
+  } else if (p.startsWith("file://localhost/")) {
+    p = p.slice("file://localhost/".length);
+    wasTripleSlashFileUri = true;
   } else if (p.startsWith("file://")) {
     p = p.slice(7);
   }
   try {
     p = decodeURIComponent(p);
-  } catch {}
-  // Strip trailing line anchor (e.g. #L1-L20)
-  p = p.replace(/#L\d+(-L\d+)?$/i, "");
-  // Normalize Windows slashes
+  } catch {
+    // Keep undecoded path if percent-encoding is malformed
+  }
+  if (wasTripleSlashFileUri && !/^[A-Za-z]:[\\/]/.test(p) && process.platform !== "win32") {
+    p = `/${p}`;
+  }
+  // Normalize platform slashes
   return path.normalize(p.trim());
 }
 
@@ -380,8 +463,9 @@ async function recordInterception({ sessionId, agent, cwd, toolName, path: targe
         returnedBytes: 0
       });
     });
-  } catch {
-    // Non-blocking: database recording failure must never crash the hook
+  } catch (err) {
+    // Non-blocking: database recording failure must never crash the hook, but must remain visible on stderr
+    logHookDiagnostic("Failed to record interception event", err);
   }
 }
 
@@ -406,8 +490,10 @@ export const UNBOUNDED_COMMAND_PATTERNS = [
 ];
 
 /**
- * Splits a command string on unquoted shell separators (; && || newline) so chained commands
- * like `cd dir && cat huge.log` are inspected segment-by-segment.
+ * Splits a command string on unquoted shell separators (; && || & &| &! newline) so chained
+ * or backgrounded commands like `cd dir && cat huge.log` or `true &| cat huge.log` are
+ * inspected segment-by-segment. Quote- and escape-aware so URLs/args containing `&` and
+ * fd/stream operators (`2>&1`, `<&`, `&>`, `|&`) are never split.
  */
 function splitShellSegments(commandLine) {
   const segments = [];
@@ -422,6 +508,11 @@ function splitShellSegments(commandLine) {
       }
       if (ch === quote) quote = null;
       current += ch;
+      continue;
+    }
+    // Preserve backslash-escaped shell metacharacters outside quotes without breaking Windows paths
+    if (ch === "\\" && i + 1 < commandLine.length && /[&;|'"\\]/.test(commandLine[i + 1])) {
+      current += ch + commandLine[++i];
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -440,10 +531,104 @@ function splitShellSegments(commandLine) {
       i++;
       continue;
     }
+    if (ch === "&") {
+      const prev = i > 0 ? commandLine[i - 1] : "";
+      const next = i + 1 < commandLine.length ? commandLine[i + 1] : "";
+      // Never split fd redirections (2>&1, <&0), stdout+stderr redirection (&>, &>>), or pipe-stderr (|&)
+      if (prev === ">" || prev === "<" || prev === "|" || next === ">") {
+        current += ch;
+        continue;
+      }
+      // Split zsh disowned background (&| / &!) and POSIX background (&)
+      if (current.trim()) segments.push(current.trim());
+      current = "";
+      if (next === "|" || next === "!") {
+        i++;
+      }
+      continue;
+    }
     current += ch;
   }
   if (current.trim()) segments.push(current.trim());
   return segments;
+}
+
+const SHELL_ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=(?:"(?:\\.|[^"\\])*"|'(?:[^']*)'|(?:\\.|[^\s;|&])*)(?:\s+|$)/;
+const SHELL_PRECOMMAND_RE = /^(?:noglob|nocorrect|command|builtin|exec|env)\b/i;
+
+/**
+ * Strips leading inline env assignments (e.g. `LC_ALL=C`, `GIT_PAGER=cat`), bash/zsh
+ * precommand modifiers (`noglob`, `nocorrect`, `command`, `builtin`, `exec`, `env`),
+ * and leading backslash alias escapes (`\cat`, `\git`). Preserves lookup forms like `command -v`.
+ */
+function stripCommandPrefixes(segment) {
+  let s = String(segment || "").trim();
+  for (let guard = 0; guard < 16 && s; guard++) {
+    const envMatch = s.match(SHELL_ENV_ASSIGN_RE);
+    if (envMatch && envMatch[0].length < s.length) {
+      s = s.slice(envMatch[0].length).trimStart();
+      continue;
+    }
+    const preMatch = s.match(SHELL_PRECOMMAND_RE);
+    if (preMatch) {
+      let rest = s.slice(preMatch[0].length).trimStart();
+      if (!rest) break;
+      const kw = preMatch[0].toLowerCase();
+      // `command -v` / `command -V` inspects command paths rather than executing the command
+      if (kw === "command" && /^-[vV](?:\s|$)/.test(rest)) {
+        break;
+      }
+      if (kw === "command" || kw === "env" || kw === "exec") {
+        let consumedEnd = false;
+        while (rest && !consumedEnd) {
+          if (/^--(?:\s+|$)/.test(rest)) {
+            rest = rest.replace(/^--\s*/, "");
+            consumedEnd = true;
+            break;
+          }
+          if (kw === "env" && /^-(?:u|C|S)\s+\S+(?:\s+|$)/.test(rest)) {
+            rest = rest.replace(/^-(?:u|C|S)\s+\S+\s*/, "");
+            continue;
+          }
+          if (/^-[A-Za-z0-9]+(?:\s+|$)/.test(rest)) {
+            rest = rest.replace(/^-[A-Za-z0-9]+\s*/, "");
+            continue;
+          }
+          break;
+        }
+      }
+      if (rest && rest !== s) {
+        s = rest;
+        continue;
+      }
+    }
+    if (/^\\[A-Za-z]/.test(s)) {
+      s = s.slice(1);
+      continue;
+    }
+    break;
+  }
+  return s;
+}
+
+/**
+ * In zsh, a standalone input redirection with no command word (e.g. `< big.log`) invokes
+ * READNULLCMD and dumps the file. Normalize ONLY standalone null-command redirections to
+ * `cat <target> ...`, leaving `wc -l < big.log`, `grep foo < big.log`, and `< big.log wc -l` untouched.
+ */
+function normalizeNullCommandRedir(segment) {
+  const m = segment.match(/^\s*<(?!<|&|>)\s*("(?:\\.|[^"\\])*"|'(?:[^']*)'|(?:\\.|[^\s|><;&])+)(.*)$/);
+  if (!m) return segment;
+  const target = m[1];
+  const rest = m[2].trim();
+  if (rest === "" || /^(?:\||(?:\d+)?[<>])/.test(rest)) {
+    return rest ? `cat ${target} ${rest}` : `cat ${target}`;
+  }
+  return segment;
+}
+
+function normalizeCommandSegment(segment) {
+  return normalizeNullCommandRedir(stripCommandPrefixes(segment));
 }
 
 function stripQuotedStrings(segment) {
@@ -455,25 +640,26 @@ const BOUNDED_PIPE_LIMITER_RE =
 
 function isSafeCommandSegment(segment) {
   if (!segment) return true;
-  const unquoted = stripQuotedStrings(segment);
+  const normalized = normalizeCommandSegment(segment);
+  const unquoted = stripQuotedStrings(normalized);
 
-  if (/^\s*git\s+log\b/i.test(segment)) {
+  if (/^\s*git\s+log\b/i.test(normalized)) {
     return (
-      /(?:^|\s)(?:-n\s+\d+|-\d+\b|--max-count(?:=|\s)\d+)/i.test(segment) ||
-      BOUNDED_PIPE_LIMITER_RE.test(segment)
+      /(?:^|\s)(?:-n\s+\d+|-\d+\b|--max-count(?:=|\s)\d+)/i.test(normalized) ||
+      BOUNDED_PIPE_LIMITER_RE.test(normalized)
     );
   }
 
-  if (/^\s*(?:[^\s;|&]*[/\\])?(curl(\.exe)?|wget(\.exe)?)\b/i.test(segment)) {
+  if (/^\s*(?:[^\s;|&]*[/\\])?(curl(\.exe)?|wget(\.exe)?)\b/i.test(normalized)) {
     const writesToFile = /(?:^|\s)(?:-o\s+|-O\b|--output(?:=|\s)|>)/i.test(unquoted);
-    return writesToFile || BOUNDED_PIPE_LIMITER_RE.test(segment);
+    return writesToFile || BOUNDED_PIPE_LIMITER_RE.test(normalized);
   }
 
-  if (/^\s*(?:[^\s;|&]*[/\\])?(cat|type|Get-Content|gc)(\.exe)?\b/i.test(segment)) {
+  if (/^\s*(?:[^\s;|&]*[/\\])?(cat|type|Get-Content|gc)(\.exe)?\b/i.test(normalized)) {
     return (
-      /(-Head|-TotalCount|-First|-Tail)\s+\d+/i.test(segment) ||
-      BOUNDED_PIPE_LIMITER_RE.test(segment) ||
-      /\|\s*(?:Out-Null|Set-Content|Out-File)\b/i.test(segment) ||
+      /(-Head|-TotalCount|-First|-Tail)\s+\d+/i.test(normalized) ||
+      BOUNDED_PIPE_LIMITER_RE.test(normalized) ||
+      /\|\s*(?:Out-Null|Set-Content|Out-File)\b/i.test(normalized) ||
       /(?:^|\s)>\s*[^>]/i.test(unquoted)
     );
   }
@@ -562,12 +748,13 @@ export function tryFastPathAllow(payload, env = process.env) {
     }
   }
 
-  // Configurable source file allowlist: effective limit is at least sourceMaxBytes (excluding minified bundles)
+  // Configurable source file allowlist: effective limit is at least sourceMaxBytes (excluding minified bundles & escaping symlinks)
   const sourceMaxBytes = getSourceMaxBytes(env, cwd);
   if (
     sourceMaxBytes !== null &&
     isSourceCodeExtension(ext, env, cwd) &&
     !isMinifiedSourceFile(absPath) &&
+    !isSourceAllowlistBlockedBySymlink(absPath, cwd) &&
     stat.size <= sourceMaxBytes
   ) {
     return true;
@@ -600,8 +787,9 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
   let activeStore = store;
   if (ownsStore) {
     try {
-      activeStore = new ContextModeStore();
-    } catch {
+      activeStore = new ContextModeStore({ cwd });
+    } catch (err) {
+      logHookDiagnostic("Failed to initialize ContextModeStore in inspectCommand", err);
       activeStore = null;
     }
   }
@@ -611,10 +799,11 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
     const maxLineRange = getMaxLineRange(maxReadBytes, cwd);
     const exemptExtensions = await getExemptExtensions(sessionId, activeStore);
 
-    for (const seg of splitShellSegments(cleanCmd)) {
-      if (isSafeCommandSegment(seg)) {
+    for (const rawSeg of splitShellSegments(cleanCmd)) {
+      if (isSafeCommandSegment(rawSeg)) {
         continue;
       }
+      const seg = normalizeCommandSegment(rawSeg);
 
       // 1. Git log without count limiter
       if (/^\s*git\s+log\b/i.test(seg)) {
@@ -684,12 +873,12 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
               }
 
               const stat = fs.statSync(absPath);
-              const effectiveMaxReadBytes = resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext });
-              const effectiveMaxLineRange = getMaxLineRange(effectiveMaxReadBytes);
+              const effectiveMaxReadBytes = resolveEffectiveMaxReadBytes({ maxReadBytes, absPath, ext, cwd });
+              const effectiveMaxLineRange = getMaxLineRange(effectiveMaxReadBytes, cwd);
 
               // Dynamic cutoff check against active setting (including CONTEXT_MODE_SOURCE_MAX_BYTES)
               if (effectiveMaxReadBytes > 0 && stat.size > effectiveMaxReadBytes) {
-                const maxAutoIndexBytes = await getMaxAutoIndexBytes(sessionId, activeStore);
+                const maxAutoIndexBytes = await getMaxAutoIndexBytes(sessionId, activeStore, cwd);
                 const targetPath = resolveFilePath(absPath, cwd) || cleanTarget;
 
                 let isAutoIndexed = false;
@@ -707,7 +896,9 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
                       mtime: Math.round(stat.mtimeMs)
                     });
                     isAutoIndexed = true;
-                  } catch {}
+                  } catch (indexErr) {
+                    logHookDiagnostic(`Auto-index skipped for '${targetPath}'`, indexErr);
+                  }
                 }
 
                 let reason = "";
@@ -792,7 +983,8 @@ async function main() {
   let store = null;
   try {
     store = new ContextModeStore({ cwd });
-  } catch {
+  } catch (err) {
+    logHookDiagnostic("Failed to initialize ContextModeStore", err);
     store = null;
   }
 
@@ -859,7 +1051,9 @@ async function main() {
                     mtime: Math.round(stat.mtimeMs)
                   });
                   isAutoIndexed = true;
-                } catch {}
+                } catch (indexErr) {
+                  logHookDiagnostic(`Auto-index skipped for '${targetPath}'`, indexErr);
+                }
               }
 
               let reason = "";
@@ -948,14 +1142,30 @@ async function main() {
   }
 }
 
-const isMain = Boolean(
-  process.argv[1] &&
-    path.resolve(fileURLToPath(import.meta.url)).toLowerCase() ===
-      path.resolve(process.argv[1]).toLowerCase()
-);
+function resolveComparableEntryPath(targetPath) {
+  const resolved = path.resolve(targetPath);
+  const realpathFn = fs.realpathSync.native || fs.realpathSync;
+  try {
+    return realpathFn(resolved).toLowerCase();
+  } catch {
+    return resolved.toLowerCase();
+  }
+}
+
+/**
+ * Symlink-safe entrypoint check comparing import.meta.url against process.argv[1].
+ * Needed when hooks are invoked through a symlinked plugin directory or /tmp -> /private/tmp.
+ */
+export function isMainEntrypoint(metaUrl, argv1 = process.argv[1]) {
+  if (!argv1) return false;
+  return resolveComparableEntryPath(fileURLToPath(metaUrl)) === resolveComparableEntryPath(argv1);
+}
+
+const isMain = isMainEntrypoint(import.meta.url);
 
 if (isMain) {
-  main().catch(() => {
+  main().catch((err) => {
+    logHookDiagnostic(`Unhandled hook error in Node ${process.version} (${process.execPath})`, err);
     process.stdout.write(JSON.stringify({ decision: "allow" }) + "\n");
     process.exit(0);
   });

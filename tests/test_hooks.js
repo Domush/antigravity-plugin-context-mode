@@ -1086,3 +1086,275 @@ test("PreToolUse hook - adaptive getMaxLineRange and hardened run_command bypass
     fs.rmSync(testDir, { recursive: true, force: true });
   }
 });
+
+test("Hooks - symlink-safe isMainEntrypoint execution and POSIX file:/// URI normalization", async () => {
+  const { cleanFilePath } = await import("../hooks/pre-tool-use.js");
+
+  // 1. POSIX file:/// URI preserves leading slash, decodes percent-encoding, and strips #L anchors
+  if (process.platform !== "win32") {
+    assert.equal(cleanFilePath("file:///Users/alice/project/app.ts"), "/Users/alice/project/app.ts");
+    assert.equal(cleanFilePath("file:///Users/alice/my%20file.ts#L10-L20"), "/Users/alice/my file.ts");
+    assert.equal(cleanFilePath("file://localhost/Users/alice/app.ts"), "/Users/alice/app.ts");
+  }
+  // Windows drive URIs drop the leading slash consistently
+  assert.equal(cleanFilePath("file:///C:/Users/alice/app.ts"), path.normalize("C:/Users/alice/app.ts"));
+  assert.equal(cleanFilePath("file:///C%3A/Users/alice/app.ts#L1-L5"), path.normalize("C:/Users/alice/app.ts"));
+
+  // 2. Invoking hooks through a symlinked directory must still execute main() and emit valid JSON
+  const tmpLinkRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-hook-symlink-"));
+  const testDb = path.join(tmpLinkRoot, "test.db");
+  const linkedHooksDir = path.join(tmpLinkRoot, "hooks-link");
+  const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+  fs.symlinkSync(path.resolve("hooks"), linkedHooksDir, dirLinkType);
+
+  try {
+    const preToolRes = await runHook(
+      path.join(linkedHooksDir, "pre-tool-use.js"),
+      { toolCall: { name: "write_file", args: {} } },
+      { CONTEXT_MODE_DB_PATH: testDb }
+    );
+    assert.equal(preToolRes.decision, "allow");
+
+    const sessionStartRes = await runHook(
+      path.join(linkedHooksDir, "session-start.js"),
+      { cwd: tmpLinkRoot, conversationId: "symlink-session" },
+      { CONTEXT_MODE_DB_PATH: testDb }
+    );
+    assert.ok(Array.isArray(sessionStartRes.injectSteps));
+    assert.ok(sessionStartRes.injectSteps[0].systemMessage.systemMessage.includes("[context-mode active]"));
+
+    const preInvRes = await runHook(
+      path.join(linkedHooksDir, "pre-invocation.js"),
+      { cwd: tmpLinkRoot, conversationId: "symlink-session" },
+      { CONTEXT_MODE_DB_PATH: testDb }
+    );
+    assert.equal(typeof preInvRes, "object");
+  } finally {
+    fs.rmSync(tmpLinkRoot, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - zsh/bash inspectCommand hardening with quote/escape & redirection anti-false-positive guards", async () => {
+  const { inspectCommand } = await import("../hooks/pre-tool-use.js");
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-zsh-harden-"));
+  const testDb = path.join(testDir, "test.db");
+  const bigLog = path.join(testDir, "big.log");
+  const smallTxt = path.join(testDir, "small.txt");
+  const srcTs = path.join(testDir, "feature.ts");
+  const upperMinJs = path.join(testDir, "bundle.MIN.JS");
+  const upperMinCss = path.join(testDir, "styles.MIN.CSS");
+  const upperCpp = path.join(testDir, "Main.CPP");
+
+  fs.writeFileSync(bigLog, "ERROR log line payload\n".repeat(1500)); // ~34 KB
+  fs.writeFileSync(smallTxt, "tiny file\n");
+  fs.writeFileSync(srcTs, "export const x = 1;\n".repeat(1200)); // ~24 KB
+  fs.writeFileSync(upperMinJs, "var a=1;\n".repeat(2500)); // ~22 KB
+  fs.writeFileSync(upperMinCss, "body{margin:0}\n".repeat(1600)); // ~22 KB
+  fs.writeFileSync(upperCpp, "int compute() { return 42; }\n".repeat(800)); // ~23 KB
+
+  // Project-level config for cwd propagation check in inspectCommand
+  fs.mkdirSync(path.join(testDir, ".agents"), { recursive: true });
+  fs.writeFileSync(
+    path.join(testDir, ".agents", "context-mode.json"),
+    JSON.stringify({ sourceMaxBytes: 65536 }),
+    "utf8"
+  );
+
+  const env = { CONTEXT_MODE_DB_PATH: testDb };
+
+  try {
+    // 1. Background / zsh disowned separators, precommand modifiers, env prefixes, and standalone `< file` must be denied
+    const mustDeny = [
+      "true & cat big.log",
+      "true &| cat big.log",
+      "true &! cat big.log",
+      "< big.log",
+      '< "big.log"',
+      "noglob cat big.log",
+      "nocorrect cat big.log",
+      "LC_ALL=C cat big.log",
+      "command cat big.log",
+      "command -p cat big.log",
+      "env LC_ALL=C cat big.log",
+      "GIT_PAGER=cat git log",
+      "\\git log"
+    ];
+    for (const cmd of mustDeny) {
+      const res = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: cmd } } }, env);
+      assert.equal(res.decision, "deny", `Expected deny for bypass command: ${cmd}`);
+    }
+
+    // 2. Anti-false-positive guards: quoted/escaped '&', fd redirects, command-with-stdin-redir, bounded redir, and `command -v`
+    const mustAllow = [
+      'curl "https://a.com?x=1&y=2" -o out.json',
+      "curl 'https://a.com?x=1&y=2' -o out.json",
+      "curl https://a.com?x=1\\&y=2 -o out.json",
+      'echo "foo &| bar &! baz"',
+      "echo foo\\&bar",
+      "cat big.log 2>&1 | head -n 5",
+      "wc -l < big.log",
+      "grep ERROR < big.log",
+      "< big.log wc -l",
+      "< big.log | head -n 5",
+      "< small.txt",
+      "command -v cat",
+      "GIT_PAGER=cat git log -n 5"
+    ];
+    for (const cmd of mustAllow) {
+      const res = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: cmd } } }, env);
+      assert.equal(res.decision, "allow", `Expected allow (no false positive) for command: ${cmd}`);
+    }
+
+    // Unquoted stdout curl with quoted query '&' is still denied with full intact URL targetPath
+    const curlInspect = await inspectCommand({
+      commandLine: 'curl "https://a.com?x=1&y=2"',
+      cwd: testDir,
+      sessionId: "zsh-guard"
+    });
+    assert.equal(curlInspect.shouldDeny, true);
+    assert.equal(curlInspect.targetPath, "https://a.com?x=1&y=2");
+
+    // 3. inspectCommand propagates cwd so project-level sourceMaxBytes applies to source files, while uppercase .MIN.JS stays denied
+    const resCatProjSrc = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: "cat feature.ts" } } }, env);
+    assert.equal(resCatProjSrc.decision, "allow");
+
+    const resCatUpperMin = await runHook(hookFile, { cwd: testDir, toolCall: { name: "run_command", args: { CommandLine: "cat bundle.MIN.JS" } } }, env);
+    assert.equal(resCatUpperMin.decision, "deny");
+
+    // 4. Uppercase source extension (Main.CPP) hits zero-SQLite fast-path while uppercase minified bundles (.MIN.JS / .MIN.CSS) stay blocked
+    const neverCreatedDb = path.join(testDir, "never-created-upper.db");
+    const resUpperCpp = await runHook(
+      hookFile,
+      { cwd: testDir, toolCall: { name: "read_file", args: { Path: upperCpp } } },
+      { CONTEXT_MODE_DB_PATH: neverCreatedDb }
+    );
+    assert.equal(resUpperCpp.decision, "allow");
+    assert.equal(fs.existsSync(neverCreatedDb), false);
+
+    const resUpperMinJs = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: upperMinJs } } }, env);
+    assert.equal(resUpperMinJs.decision, "deny");
+
+    const resUpperMinCss = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: upperMinCss } } }, env);
+    assert.equal(resUpperMinCss.decision, "deny");
+
+    // 5. Symlink escape & symlink-to-minified must NOT bypass cutoff via sourceMaxBytes
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-outside-esc-"));
+    try {
+      const outsideSrc = path.join(outsideDir, "outside_big.ts");
+      fs.writeFileSync(outsideSrc, "export const leaked = true;\n".repeat(900)); // ~25 KB
+      const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+      const escapeDirLink = path.join(testDir, "escape-dir");
+      fs.symlinkSync(outsideDir, escapeDirLink, dirLinkType);
+
+      const resEscapeDir = await runHook(
+        hookFile,
+        { cwd: testDir, toolCall: { name: "read_file", args: { Path: path.join(escapeDirLink, "outside_big.ts") } } },
+        env
+      );
+      assert.equal(resEscapeDir.decision, "deny");
+
+      if (process.platform !== "win32") {
+        const escapeFileLink = path.join(testDir, "escape.ts");
+        const minAliasLink = path.join(testDir, "alias.ts");
+        fs.symlinkSync(outsideSrc, escapeFileLink);
+        fs.symlinkSync(upperMinJs, minAliasLink);
+
+        const resEscapeFile = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: escapeFileLink } } }, env);
+        assert.equal(resEscapeFile.decision, "deny");
+
+        const resMinAlias = await runHook(hookFile, { cwd: testDir, toolCall: { name: "read_file", args: { Path: minAliasLink } } }, env);
+        assert.equal(resMinAlias.decision, "deny");
+
+        // Also test via /private/tmp canonical path vs /tmp symlinked cwd on macOS
+        if (process.platform === "darwin" && fs.existsSync("/private/tmp")) {
+          const macProj = fs.mkdtempSync("/tmp/ctxm-mac-hook-");
+          try {
+            const macCpp = path.join(macProj, "Main.CPP");
+            const macEscape = path.join(macProj, "escape.ts");
+            fs.writeFileSync(macCpp, "int ok() { return 1; }\n".repeat(1000)); // ~23 KB
+            fs.symlinkSync(outsideSrc, macEscape);
+            const privateCpp = path.join("/private", macCpp.slice(1));
+            const privateEscape = path.join("/private", macEscape.slice(1));
+            const macEnv = { CONTEXT_MODE_DB_PATH: testDb, CONTEXT_MODE_SOURCE_MAX_BYTES: "65536" };
+
+            const resMacCpp = await runHook(hookFile, { cwd: macProj, toolCall: { name: "read_file", args: { Path: privateCpp } } }, macEnv);
+            assert.equal(resMacCpp.decision, "allow");
+
+            const resMacEscape = await runHook(hookFile, { cwd: macProj, toolCall: { name: "read_file", args: { Path: privateEscape } } }, macEnv);
+            assert.equal(resMacEscape.decision, "deny");
+          } finally {
+            fs.rmSync(macProj, { recursive: true, force: true });
+          }
+        }
+      }
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("Hooks - storage failures log diagnostics to stderr and surface session warning while keeping stdout pure JSON", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-hook-diag-"));
+  const blocker = path.join(tmpDir, "not-a-dir");
+  fs.writeFileSync(blocker, "blocker", "utf8");
+  const impossibleDb = path.join(blocker, "nested", "context.db");
+
+  const runHookCapture = (hookPath, payload, env) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [hookPath], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, ...env }
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (c) => (stdout += c));
+      child.stderr.on("data", (c) => (stderr += c));
+      child.on("close", (code) => {
+        if (code !== 0) {
+          return reject(new Error(`Hook exited with code ${code}: ${stderr}`));
+        }
+        try {
+          resolve({ parsed: JSON.parse(stdout), stdout, stderr });
+        } catch (err) {
+          reject(new Error(`Non-JSON hook stdout (${err.message}): ${stdout}`));
+        }
+      });
+      child.stdin.end(JSON.stringify(payload));
+    });
+
+  try {
+    const ss = await runHookCapture(
+      path.resolve("hooks/session-start.js"),
+      { cwd: tmpDir, conversationId: "diag-session" },
+      { CONTEXT_MODE_DB_PATH: impossibleDb }
+    );
+    assert.ok(ss.stderr.includes("[context-mode session-start]"));
+    assert.ok(ss.stderr.includes("Storage unavailable"));
+    const sysMsg = ss.parsed.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(sysMsg.includes("• Warning: Storage unavailable"));
+
+    const pi = await runHookCapture(
+      path.resolve("hooks/pre-invocation.js"),
+      { cwd: tmpDir, conversationId: "diag-session" },
+      { CONTEXT_MODE_DB_PATH: impossibleDb }
+    );
+    assert.deepEqual(pi.parsed, {});
+    assert.ok(pi.stderr.includes("[context-mode pre-invocation]"));
+    assert.ok(pi.stderr.includes("Storage error"));
+
+    const bigTxt = path.join(tmpDir, "big.txt");
+    fs.writeFileSync(bigTxt, "Z".repeat(16 * 1024), "utf8");
+    const ptu = await runHookCapture(
+      path.resolve("hooks/pre-tool-use.js"),
+      { cwd: tmpDir, conversationId: "diag-session", toolCall: { name: "read_file", args: { Path: bigTxt } } },
+      { CONTEXT_MODE_DB_PATH: impossibleDb }
+    );
+    assert.equal(ptu.parsed.decision, "deny");
+    assert.ok(ptu.stderr.includes("[context-mode pre-tool-use]"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

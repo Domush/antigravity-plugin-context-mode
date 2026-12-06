@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { ContextModeStore } from "../lib/store.js";
-import { resolveSharedSessionId } from "./pre-tool-use.js";
+import { ContextModeStore, buildStorageDiagnosticHint } from "../lib/store.js";
+import { resolveSharedSessionId, isMainEntrypoint } from "./pre-tool-use.js";
 import { buildStatusMessage } from "./session-start.js";
 
 function readStdin() {
@@ -25,13 +23,16 @@ async function main() {
     if (rawInput && rawInput.trim()) {
       payload = JSON.parse(rawInput);
     }
-  } catch {}
+  } catch (parseErr) {
+    process.stderr.write(`[context-mode pre-invocation] Failed to parse hook stdin JSON: ${parseErr?.message || String(parseErr)}\n`);
+  }
 
   const cwd = payload.cwd || process.cwd();
   const sessionId = resolveSharedSessionId(payload);
 
+  let store = null;
   try {
-    const store = new ContextModeStore({ cwd });
+    store = new ContextModeStore({ cwd });
     const cutoff = store.getCutoff(sessionId, cwd);
     const exemptCats = store.getExemptCategories(sessionId);
     const exemptExts = store.getExemptExtensions(sessionId);
@@ -42,7 +43,6 @@ async function main() {
 
     if (lastInformed !== sig) {
       store.setMeta(`informed_config:session:${sessionId}`, sig);
-      store.close();
 
       const message = buildStatusMessage({
         cutoff,
@@ -65,21 +65,28 @@ async function main() {
       process.stdout.write(JSON.stringify(response) + "\n");
       return;
     }
-
-    store.close();
-  } catch {}
+  } catch (err) {
+    const codeTag = err?.code ? ` (${err.code})` : "";
+    const hint = buildStorageDiagnosticHint(err, store?.dbPath || "");
+    process.stderr.write(
+      `[context-mode pre-invocation] Storage error${codeTag}: ${err?.message || String(err)}${hint ? ` — ${hint}` : ""}\n`
+    );
+  } finally {
+    if (store) {
+      store.close();
+    }
+  }
 
   process.stdout.write(JSON.stringify({}) + "\n");
 }
 
-const isMain = Boolean(
-  process.argv[1] &&
-    path.resolve(fileURLToPath(import.meta.url)).toLowerCase() ===
-      path.resolve(process.argv[1]).toLowerCase()
-);
+const isMain = isMainEntrypoint(import.meta.url);
 
 if (isMain) {
-  main().catch(() => {
+  main().catch((err) => {
+    process.stderr.write(
+      `[context-mode pre-invocation] Unexpected hook error in Node ${process.version} (${process.execPath}): ${err?.message || String(err)}\n`
+    );
     process.stdout.write(JSON.stringify({}) + "\n");
   });
 }

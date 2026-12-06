@@ -399,3 +399,32 @@ test("MCP Server - negative-path JSON-RPC protocol validation", async () => {
     assert.equal(unknownMethodRes.error.message, "Method not found: unknown/method");
   });
 });
+
+test("MCP Server - dynamic store import preserves immediate-burst stdio ordering and package engines requires Node >=22.13.0", async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+  assert.equal(pkg.engines.node, ">=22.13.0");
+
+  await withMcpServer(async ({ tmpDir, send, waitForResponse }) => {
+    // Write initialize, tools/list, and ctx_doctor immediately back-to-back before server finishes async import
+    send({
+      jsonrpc: "2.0",
+      id: 101,
+      method: "initialize",
+      params: { protocolVersion: "2024-11-05", rootPath: tmpDir, sessionId: "burst-session" }
+    });
+    send({ jsonrpc: "2.0", id: 102, method: "tools/list", params: {} });
+    send({ jsonrpc: "2.0", id: 103, method: "tools/call", params: { name: "ctx_doctor", arguments: {} } });
+
+    const [initRes, listRes, docRes] = await Promise.all([
+      waitForResponse(101),
+      waitForResponse(102),
+      waitForResponse(103)
+    ]);
+
+    assert.equal(initRes.result.serverInfo.name, "context-mode");
+    assert.ok(Array.isArray(listRes.result.tools) && listRes.result.tools.length >= 7);
+    const docMd = docRes.result.content[0].text;
+    assert.ok(docMd.includes("- **SQLite Version:** "));
+    assert.ok(docMd.includes("- **Journal Mode:** wal"));
+  });
+});

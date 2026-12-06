@@ -8,6 +8,7 @@ import {
   PLUGIN_DIR_NAME,
   LEGACY_PLUGIN_DIR_NAME,
   loadPackageVersion,
+  patchMacOsRuntimeConfigs,
   removePluginEntry,
   runCli
 } from "../lib/cli.js";
@@ -475,6 +476,130 @@ test("runCli - active-session lock on legacyDir logs warning and completes insta
         lockHolder.kill();
       });
     }
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("runCli & patchMacOsRuntimeConfigs - darwin rewrites bare node to process.execPath without realpathSync; non-darwin leaves untouched", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-cli-macos-"));
+  try {
+    const bundleDir = createFakeBundle(path.join(tmpRoot, "bundle"), "2.1.0");
+    // Write real config structures matching the production plugin bundle
+    fs.writeFileSync(
+      path.join(bundleDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { ctx: { command: "node", args: ["./server.js"] } } }, null, 2) + "\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(bundleDir, "hooks.json"),
+      JSON.stringify(
+        {
+          "context-mode": {
+            PreToolUse: [{ matcher: "run_command|read_file|view_file", hooks: [{ type: "command", command: "node ./hooks/pre-tool-use.js", timeout: 15 }] }],
+            SessionStart: [{ type: "command", command: "node ./hooks/session-start.js", timeout: 10 }],
+            PreInvocation: [{ type: "command", command: "node ./hooks/pre-invocation.js", timeout: 10 }]
+          }
+        },
+        null,
+        2
+      ) + "\n",
+      "utf8"
+    );
+    const sidecarDir = path.join(bundleDir, "sidecars", "dashboard");
+    fs.mkdirSync(sidecarDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sidecarDir, "sidecar.json"),
+      JSON.stringify({ command: "node", args: ["server.mjs"] }, null, 2) + "\n",
+      "utf8"
+    );
+
+    // 1. Darwin with Homebrew-style symlinked execPath: must preserve symlink path (NO realpathSync)
+    const cellarBin = path.join(tmpRoot, "cellar", "22.23.5", "bin");
+    const brewBin = path.join(tmpRoot, "opt-homebrew", "bin");
+    fs.mkdirSync(cellarBin, { recursive: true });
+    fs.mkdirSync(brewBin, { recursive: true });
+    const realNode = path.join(cellarBin, "node");
+    const symlinkNode = path.join(brewBin, "node");
+    fs.writeFileSync(realNode, "#!/bin/sh\n", "utf8");
+    if (process.platform !== "win32") {
+      fs.symlinkSync(realNode, symlinkNode);
+    }
+
+    const darwinHome = path.join(tmpRoot, "home-darwin");
+    fs.mkdirSync(darwinHome, { recursive: true });
+    const darwinRes = execCli({
+      argv: ["install"],
+      rootDir: bundleDir,
+      cwd: tmpRoot,
+      env: { HOME: darwinHome },
+      platform: "darwin",
+      execPath: symlinkNode
+    });
+    assert.deepEqual(darwinRes.res, { handled: true, exitCode: 0 });
+    assert.equal(darwinRes.err, "");
+
+    const darwinTarget = path.join(darwinHome, ".gemini", "config", "plugins", PLUGIN_DIR_NAME);
+    const darwinMcp = JSON.parse(fs.readFileSync(path.join(darwinTarget, "mcp_config.json"), "utf8"));
+    const darwinHooks = JSON.parse(fs.readFileSync(path.join(darwinTarget, "hooks.json"), "utf8"));
+    const darwinSidecar = JSON.parse(fs.readFileSync(path.join(darwinTarget, "sidecars", "dashboard", "sidecar.json"), "utf8"));
+
+    assert.equal(darwinMcp.mcpServers.ctx.command, symlinkNode);
+    assert.notEqual(darwinMcp.mcpServers.ctx.command, realNode);
+    assert.equal(darwinHooks["context-mode"].PreToolUse[0].hooks[0].command, `${symlinkNode} ./hooks/pre-tool-use.js`);
+    assert.equal(darwinHooks["context-mode"].SessionStart[0].command, `${symlinkNode} ./hooks/session-start.js`);
+    assert.equal(darwinHooks["context-mode"].PreInvocation[0].command, `${symlinkNode} ./hooks/pre-invocation.js`);
+    assert.equal(darwinSidecar.command, symlinkNode);
+
+    // 2. Darwin with spaces & apostrophe in execPath: hooks.json properly POSIX-quoted, JSON commands exact
+    const quotedHome = path.join(tmpRoot, "home-darwin-spaces");
+    fs.mkdirSync(quotedHome, { recursive: true });
+    const trickyExecPath = "/Users/Jane O'Connor/My Node/bin/node";
+    const quotedRes = execCli({
+      argv: ["install"],
+      rootDir: bundleDir,
+      cwd: tmpRoot,
+      env: { HOME: quotedHome },
+      platform: "darwin",
+      execPath: trickyExecPath
+    });
+    assert.deepEqual(quotedRes.res, { handled: true, exitCode: 0 });
+    const quotedTarget = path.join(quotedHome, ".gemini", "config", "plugins", PLUGIN_DIR_NAME);
+    const quotedMcp = JSON.parse(fs.readFileSync(path.join(quotedTarget, "mcp_config.json"), "utf8"));
+    const quotedHooks = JSON.parse(fs.readFileSync(path.join(quotedTarget, "hooks.json"), "utf8"));
+    assert.equal(quotedMcp.mcpServers.ctx.command, trickyExecPath);
+    assert.equal(
+      quotedHooks["context-mode"].PreToolUse[0].hooks[0].command,
+      "'/Users/Jane O'\\''Connor/My Node/bin/node' ./hooks/pre-tool-use.js"
+    );
+
+    // 3. Linux and Windows must NOT rewrite bare "node"
+    for (const nonDarwinPlatform of ["linux", "win32"]) {
+      const otherHome = path.join(tmpRoot, `home-${nonDarwinPlatform}`);
+      fs.mkdirSync(otherHome, { recursive: true });
+      const res = execCli({
+        argv: ["install"],
+        rootDir: bundleDir,
+        cwd: tmpRoot,
+        env: { HOME: otherHome },
+        platform: nonDarwinPlatform,
+        execPath: symlinkNode
+      });
+      assert.deepEqual(res.res, { handled: true, exitCode: 0 });
+      const target = path.join(otherHome, ".gemini", "config", "plugins", PLUGIN_DIR_NAME);
+      const mcp = JSON.parse(fs.readFileSync(path.join(target, "mcp_config.json"), "utf8"));
+      const hooks = JSON.parse(fs.readFileSync(path.join(target, "hooks.json"), "utf8"));
+      const sidecar = JSON.parse(fs.readFileSync(path.join(target, "sidecars", "dashboard", "sidecar.json"), "utf8"));
+      assert.equal(mcp.mcpServers.ctx.command, "node");
+      assert.equal(hooks["context-mode"].PreToolUse[0].hooks[0].command, "node ./hooks/pre-tool-use.js");
+      assert.equal(sidecar.command, "node");
+    }
+
+    // 4. Direct helper guard for invalid execPath on darwin
+    assert.throws(
+      () => patchMacOsRuntimeConfigs(darwinTarget, { platform: "darwin", execPath: "   " }),
+      TypeError
+    );
+  } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
