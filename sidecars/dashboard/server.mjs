@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import os from "node:os";
-import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { computePreviewLimitBytes } from "../../lib/config.js";
+import { detectAppStartTime, syncAppSessionState } from "../../lib/process-start-time.js";
 import { ContextModeStore, FILE_CATEGORIES } from "../../lib/store.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -25,27 +25,10 @@ function getRenderedHtml() {
   return raw.replace('id="dashboard-version">--</span>', `id="dashboard-version">v${ver}</span>`);
 }
 
-let appStartTime = null;
-try {
-  const out = execSync(
-    'powershell -NoProfile -Command "(Get-Process -Name language_server, Antigravity | Measure-Object -Property StartTime -Minimum).Minimum.ToUniversalTime().ToString(\'yyyy-MM-ddTHH:mm:ss.fffZ\')"',
-    { encoding: "utf8", timeout: 3000 }
-  );
-  const ts = new Date(out.trim()).getTime();
-  if (!Number.isNaN(ts) && ts > 0) appStartTime = ts;
-} catch {}
-if (!appStartTime) {
-  appStartTime = Date.now() - Math.round(process.uptime() * 1000);
-}
-
-// Clear session-level overrides on app session restart
-try {
-  const recordedSessionTime = store.getMeta("app_session_start_time");
-  if (!recordedSessionTime || recordedSessionTime !== String(appStartTime)) {
-    store.clearSessionOverrides();
-    store.setMeta("app_session_start_time", String(appStartTime));
-  }
-} catch {}
+// Detect host app start time across platforms and reconcile session overrides safely
+const appStartDetection = detectAppStartTime();
+const appSessionState = syncAppSessionState(store, appStartDetection);
+const appStartTime = appSessionState.appStartTime;
 
 function resolveTargetSession(data, defaultConvId = "default") {
   const scope = data.scope || (data.sessionId === "all" ? "lifetime" : (data.sessionId === "app" ? "app" : "conversation"));
