@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { ContextModeStore, formatExemptSummary } from "../lib/store.js";
-import { resolveSharedSessionId, formatBytes, getMaxLineRange } from "./pre-tool-use.js";
+import { resolveSharedSessionId, formatBytes, getMaxLineRange, isMainEntrypoint } from "./pre-tool-use.js";
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -100,11 +98,7 @@ async function main() {
   process.stdout.write(JSON.stringify(response) + "\n");
 }
 
-const isMain = Boolean(
-  process.argv[1] &&
-    path.resolve(fileURLToPath(import.meta.url)).toLowerCase() ===
-      path.resolve(process.argv[1]).toLowerCase()
-);
+const isMain = isMainEntrypoint(import.meta.url);
 
 if (isMain) {
   main().catch(() => {

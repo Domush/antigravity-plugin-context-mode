@@ -222,18 +222,28 @@ export function cleanStringArg(val) {
 export function cleanFilePath(val) {
   let p = cleanStringArg(val);
   if (!p) return "";
-  // Strip file URI prefix
+  // Strip trailing line anchor before URI decoding (e.g. #L1-L20)
+  p = p.replace(/#L\d+(-L\d+)?$/i, "");
+  // Strip file URI prefix while preserving leading '/' on POSIX paths
+  let wasTripleSlashFileUri = false;
   if (p.startsWith("file:///")) {
     p = p.slice(8);
+    wasTripleSlashFileUri = true;
+  } else if (p.startsWith("file://localhost/")) {
+    p = p.slice("file://localhost/".length);
+    wasTripleSlashFileUri = true;
   } else if (p.startsWith("file://")) {
     p = p.slice(7);
   }
   try {
     p = decodeURIComponent(p);
-  } catch {}
-  // Strip trailing line anchor (e.g. #L1-L20)
-  p = p.replace(/#L\d+(-L\d+)?$/i, "");
-  // Normalize Windows slashes
+  } catch {
+    // Keep undecoded path if percent-encoding is malformed
+  }
+  if (wasTripleSlashFileUri && !/^[A-Za-z]:[\\/]/.test(p) && process.platform !== "win32") {
+    p = `/${p}`;
+  }
+  // Normalize platform slashes
   return path.normalize(p.trim());
 }
 
@@ -948,11 +958,26 @@ async function main() {
   }
 }
 
-const isMain = Boolean(
-  process.argv[1] &&
-    path.resolve(fileURLToPath(import.meta.url)).toLowerCase() ===
-      path.resolve(process.argv[1]).toLowerCase()
-);
+function resolveComparableEntryPath(targetPath) {
+  const resolved = path.resolve(targetPath);
+  const realpathFn = fs.realpathSync.native || fs.realpathSync;
+  try {
+    return realpathFn(resolved).toLowerCase();
+  } catch {
+    return resolved.toLowerCase();
+  }
+}
+
+/**
+ * Symlink-safe entrypoint check comparing import.meta.url against process.argv[1].
+ * Needed when hooks are invoked through a symlinked plugin directory or /tmp -> /private/tmp.
+ */
+export function isMainEntrypoint(metaUrl, argv1 = process.argv[1]) {
+  if (!argv1) return false;
+  return resolveComparableEntryPath(fileURLToPath(metaUrl)) === resolveComparableEntryPath(argv1);
+}
+
+const isMain = isMainEntrypoint(import.meta.url);
 
 if (isMain) {
   main().catch(() => {

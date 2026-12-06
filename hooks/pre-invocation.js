@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { ContextModeStore } from "../lib/store.js";
-import { resolveSharedSessionId } from "./pre-tool-use.js";
+import { resolveSharedSessionId, isMainEntrypoint } from "./pre-tool-use.js";
 import { buildStatusMessage } from "./session-start.js";
 
 function readStdin() {
@@ -72,11 +70,7 @@ async function main() {
   process.stdout.write(JSON.stringify({}) + "\n");
 }
 
-const isMain = Boolean(
-  process.argv[1] &&
-    path.resolve(fileURLToPath(import.meta.url)).toLowerCase() ===
-      path.resolve(process.argv[1]).toLowerCase()
-);
+const isMain = isMainEntrypoint(import.meta.url);
 
 if (isMain) {
   main().catch(() => {

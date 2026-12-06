@@ -1086,3 +1086,50 @@ test("PreToolUse hook - adaptive getMaxLineRange and hardened run_command bypass
     fs.rmSync(testDir, { recursive: true, force: true });
   }
 });
+
+test("Hooks - symlink-safe isMainEntrypoint execution and POSIX file:/// URI normalization", async () => {
+  const { cleanFilePath } = await import("../hooks/pre-tool-use.js");
+
+  // 1. POSIX file:/// URI preserves leading slash, decodes percent-encoding, and strips #L anchors
+  if (process.platform !== "win32") {
+    assert.equal(cleanFilePath("file:///Users/alice/project/app.ts"), "/Users/alice/project/app.ts");
+    assert.equal(cleanFilePath("file:///Users/alice/my%20file.ts#L10-L20"), "/Users/alice/my file.ts");
+    assert.equal(cleanFilePath("file://localhost/Users/alice/app.ts"), "/Users/alice/app.ts");
+  }
+  // Windows drive URIs drop the leading slash consistently
+  assert.equal(cleanFilePath("file:///C:/Users/alice/app.ts"), path.normalize("C:/Users/alice/app.ts"));
+  assert.equal(cleanFilePath("file:///C%3A/Users/alice/app.ts#L1-L5"), path.normalize("C:/Users/alice/app.ts"));
+
+  // 2. Invoking hooks through a symlinked directory must still execute main() and emit valid JSON
+  const tmpLinkRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-hook-symlink-"));
+  const testDb = path.join(tmpLinkRoot, "test.db");
+  const linkedHooksDir = path.join(tmpLinkRoot, "hooks-link");
+  const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+  fs.symlinkSync(path.resolve("hooks"), linkedHooksDir, dirLinkType);
+
+  try {
+    const preToolRes = await runHook(
+      path.join(linkedHooksDir, "pre-tool-use.js"),
+      { toolCall: { name: "write_file", args: {} } },
+      { CONTEXT_MODE_DB_PATH: testDb }
+    );
+    assert.equal(preToolRes.decision, "allow");
+
+    const sessionStartRes = await runHook(
+      path.join(linkedHooksDir, "session-start.js"),
+      { cwd: tmpLinkRoot, conversationId: "symlink-session" },
+      { CONTEXT_MODE_DB_PATH: testDb }
+    );
+    assert.ok(Array.isArray(sessionStartRes.injectSteps));
+    assert.ok(sessionStartRes.injectSteps[0].systemMessage.systemMessage.includes("[context-mode active]"));
+
+    const preInvRes = await runHook(
+      path.join(linkedHooksDir, "pre-invocation.js"),
+      { cwd: tmpLinkRoot, conversationId: "symlink-session" },
+      { CONTEXT_MODE_DB_PATH: testDb }
+    );
+    assert.equal(typeof preInvRes, "object");
+  } finally {
+    fs.rmSync(tmpLinkRoot, { recursive: true, force: true });
+  }
+});
