@@ -2,6 +2,11 @@
 
 All notable changes to `antigravity-plugin-context-mode` will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Luau & Lua Support**: `.luau` and `.lua` files are now recognized as source code and split along function and type boundaries, so search results return whole functions with clear labels. Roblox projects get the same smart chunking as every other supported language.
+
 ## [2.1.1] - 2026-12-06
 
 ### Improved
