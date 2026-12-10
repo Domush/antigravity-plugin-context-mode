@@ -10,6 +10,7 @@ import {
   chunkPython,
   chunkBraceCode,
   chunkRuby,
+  chunkLuau,
   chunkShell,
   chunkSQL,
   chunkJSON,
@@ -37,6 +38,8 @@ test("Chunker - Format detection across extensions and content heuristics", () =
   assert.equal(detectFormat("scripts/deploy.sh"), "shell");
   assert.equal(detectFormat("scripts/setup.ps1"), "powershell");
   assert.equal(detectFormat("lib/core.rb"), "ruby");
+  assert.equal(detectFormat("src/Service.luau"), "luau");
+  assert.equal(detectFormat("init.lua"), "luau");
   assert.equal(detectFormat("changes.patch"), "diff");
 
   // Content heuristics when no extension
@@ -274,6 +277,48 @@ end
   const trackMethod = chunks.find((c) => c.text.includes("track_event"));
   assert.ok(trackMethod);
   assert.ok(trackMethod.context.includes("Analytics") || trackMethod.context.includes("Tracker"));
+});
+
+test("Chunker - Luau declarations, doc comments, and block depth", () => {
+  const filler = Array.from({ length: 300 }, (_, i) => `\tlocal v${i} = ${i}`).join("\n");
+  const luauCode = `--!strict
+export type Config = { size: number }
+local Service = {}
+
+-- Adds one to a value.
+function Service.increment(x: number): number
+\tlocal y = if x > 0 then x else 0
+\tlocal z =
+\t\tif y > 1 then 1
+\t\telse 2
+\tfor i = 1, 3 do
+\t\tif i == 2 then print("end function") end
+\tend
+\tlocal s = [[
+function fake()
+]]
+${filler}
+\treturn y + z
+end
+
+-- Removes one.
+function Service:decrement(x: number): number
+${filler}
+\treturn x - 1
+end
+
+return Service
+`;
+  const chunks = chunkLuau(luauCode, { filePath: "Service.luau" });
+  assert.ok(chunks.length >= 2);
+  assert.equal(chunks.map((c) => c.text).join("\n"), luauCode);
+
+  const second = chunks.find((c) => c.text.includes("Service:decrement"));
+  assert.ok(second);
+  assert.ok(second.context.includes("function Service:decrement"));
+  assert.ok(second.text.startsWith("-- Removes one."));
+  const first = chunks.find((c) => c.text.includes("Service.increment"));
+  assert.ok(!first.text.includes("Service:decrement"));
 });
 
 test("Chunker - Shell and PowerShell functions", () => {
