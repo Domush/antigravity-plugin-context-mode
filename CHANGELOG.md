@@ -7,6 +7,7 @@ All notable changes to `antigravity-plugin-context-mode` will be documented in t
 ### Fixed
 - **Antigravity CLI session context**: the `SessionStart` and `PreInvocation` hooks share the conversation ID and workspace reported by `agy` with the plugin's MCP server. Relative and pathless `ctx_search` calls use the conversation workspace, and conversation statistics persist across fresh MCP server processes such as `agy --print`.
 - **`ctx_stats` scope**: an empty current conversation now shows clearly labelled all-time totals instead of zeros. Use the optional `scope: "session" | "all" | "auto"` argument to choose the view explicitly.
+- **Accurate net payload statistics**: `ctx_stats`, `ctx_resume`, and the dashboard now measure net savings instead of gross intercepted bytes. Auto-indexed directory-scan sources are reported as a separate indexed corpus and no longer count as savings; repeated `read_file` / `view_file` interceptions of the same file in one conversation count once in the baseline; full execution outputs are netted against their previews and all recorded tool payloads (including searches and interception guidance) are subtracted. Blocking a wide but bounded line range now records the requested range size rather than the whole file, and the token figure is clearly labelled as a bytes / 4 heuristic.
 
 ## [2.1.1] - 2026-12-06
 

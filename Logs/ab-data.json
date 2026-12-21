@@ -1,0 +1,383 @@
+[
+  {
+    "name": "code-r1-A",
+    "task": "code",
+    "rep": 1,
+    "side": "A",
+    "startedAt": "2026-12-21T12:41:30.169Z",
+    "elapsedMs": 14898,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "d5e79173-f421-43b7-bed6-bd98723c0bf7",
+    "response": "CODE=ERR_SETTLEMENT_BATCH_LIMIT_7Q\nRECONCILE=legacy-reconcile-sentinel-92ZX",
+    "correct": true,
+    "usage": {
+      "input_tokens": 50217,
+      "output_tokens": 953,
+      "thinking_tokens": 705,
+      "cache_read_tokens": 46653,
+      "total_tokens": 51170
+    },
+    "durationSeconds": 12.9941549,
+    "transcriptMissing": false,
+    "steps": 3,
+    "peakContext": 50219,
+    "sumInput": 50217,
+    "sumCache": 46653,
+    "sumOutput": 953,
+    "tools": {
+      "read_file": 4
+    },
+    "readResultBytesApprox": 0
+  },
+  {
+    "name": "code-r1-B",
+    "task": "code",
+    "rep": 1,
+    "side": "B",
+    "startedAt": "2026-12-21T12:41:47.082Z",
+    "elapsedMs": 42075,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "2c192efa-2c24-4ae0-998b-0dfbf14cf32c",
+    "response": "CODE=ERR_SETTLEMENT_BATCH_LIMIT_7Q\nRECONCILE=legacy-reconcile-sentinel-92ZX",
+    "correct": true,
+    "usage": {
+      "input_tokens": 27924,
+      "output_tokens": 1275,
+      "thinking_tokens": 1002,
+      "cache_read_tokens": 59522,
+      "total_tokens": 29199
+    },
+    "durationSeconds": 40.2952018,
+    "transcriptMissing": false,
+    "steps": 4,
+    "peakContext": 23995,
+    "sumInput": 27924,
+    "sumCache": 59522,
+    "sumOutput": 1275,
+    "tools": {
+      "read_file": 1,
+      "call_mcp_tool": 2
+    },
+    "readResultBytesApprox": 0
+  },
+  {
+    "name": "code-r2-A",
+    "task": "code",
+    "rep": 2,
+    "side": "A",
+    "startedAt": "2026-12-21T12:42:53.045Z",
+    "elapsedMs": 15091,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "13c21f51-698a-4c0d-a7c2-b2877523a724",
+    "response": "CODE=ERR_SETTLEMENT_BATCH_LIMIT_7Q\nRECONCILE=legacy-reconcile-sentinel-92ZX",
+    "correct": true,
+    "usage": {
+      "input_tokens": 50166,
+      "output_tokens": 892,
+      "thinking_tokens": 644,
+      "cache_read_tokens": 46649,
+      "total_tokens": 51058
+    },
+    "durationSeconds": 13.2401786,
+    "transcriptMissing": false,
+    "steps": 3,
+    "peakContext": 50168,
+    "sumInput": 50166,
+    "sumCache": 46649,
+    "sumOutput": 892,
+    "tools": {
+      "read_file": 4
+    },
+    "readResultBytesApprox": 0
+  },
+  {
+    "name": "code-r2-B",
+    "task": "code",
+    "rep": 2,
+    "side": "B",
+    "startedAt": "2026-12-21T12:42:31.155Z",
+    "elapsedMs": 19736,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "2fed1f48-4e9f-401d-b315-0a3a05742178",
+    "response": "CODE=ERR_SETTLEMENT_BATCH_LIMIT_7Q\nRECONCILE=legacy-reconcile-sentinel-92ZX",
+    "correct": true,
+    "usage": {
+      "input_tokens": 26072,
+      "output_tokens": 1327,
+      "thinking_tokens": 1156,
+      "cache_read_tokens": 37379,
+      "total_tokens": 27399
+    },
+    "durationSeconds": 17.5315513,
+    "transcriptMissing": false,
+    "steps": 3,
+    "peakContext": 21966,
+    "sumInput": 26072,
+    "sumCache": 37379,
+    "sumOutput": 1327,
+    "tools": {
+      "read_file": 1,
+      "call_mcp_tool": 1
+    },
+    "readResultBytesApprox": 0
+  },
+  {
+    "name": "code-r3-A",
+    "task": "code",
+    "rep": 3,
+    "side": "A",
+    "startedAt": "2026-12-21T12:43:10.338Z",
+    "elapsedMs": 12692,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "35dd711e-3012-4834-a65b-04b921186dda",
+    "response": "CODE=ERR_SETTLEMENT_BATCH_LIMIT_7Q\nRECONCILE=legacy-reconcile-sentinel-92ZX",
+    "correct": true,
+    "usage": {
+      "input_tokens": 50229,
+      "output_tokens": 911,
+      "thinking_tokens": 663,
+      "cache_read_tokens": 46637,
+      "total_tokens": 51140
+    },
+    "durationSeconds": 10.5889974,
+    "transcriptMissing": false,
+    "steps": 3,
+    "peakContext": 50231,
+    "sumInput": 50229,
+    "sumCache": 46637,
+    "sumOutput": 911,
+    "tools": {
+      "read_file": 4
+    },
+    "readResultBytesApprox": 0
+  },
+  {
+    "name": "code-r3-B",
+    "task": "code",
+    "rep": 3,
+    "side": "B",
+    "startedAt": "2026-12-21T12:43:25.204Z",
+    "elapsedMs": 24662,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "b77a7d9c-17cf-4275-8e32-71bb09b5f561",
+    "response": "CODE=ERR_SETTLEMENT_BATCH_LIMIT_7Q\nRECONCILE=legacy-reconcile-sentinel-92ZX",
+    "correct": true,
+    "usage": {
+      "input_tokens": 28043,
+      "output_tokens": 1498,
+      "thinking_tokens": 1176,
+      "cache_read_tokens": 64198,
+      "total_tokens": 29541
+    },
+    "durationSeconds": 22.775551,
+    "transcriptMissing": false,
+    "steps": 4,
+    "peakContext": 25258,
+    "sumInput": 28043,
+    "sumCache": 64198,
+    "sumOutput": 1498,
+    "tools": {
+      "read_file": 4,
+      "call_mcp_tool": 1
+    },
+    "readResultBytesApprox": 0
+  },
+  {
+    "name": "log-r1-A",
+    "task": "log",
+    "rep": 1,
+    "side": "A",
+    "conversationId": "52d3cf9d-04de-41ac-ac8e-8a137becf252",
+    "usage": {
+      "input_tokens": 41596,
+      "output_tokens": 439,
+      "thinking_tokens": 242,
+      "cache_read_tokens": 88842,
+      "total_tokens": 42035
+    },
+    "durationSeconds": 21.7993899,
+    "correct": true,
+    "response": "LINE=1337\nCODE=E_SHARD_FLUSH_7F3A",
+    "steps": 4,
+    "peakContext": 37499,
+    "sumInput": 41596,
+    "sumCache": 88842,
+    "sumOutput": 439,
+    "tools": {
+      "read_file": 2,
+      "run_command": 1
+    },
+    "elapsedMs": 21799
+  },
+  {
+    "name": "log-r1-B",
+    "task": "log",
+    "rep": 1,
+    "side": "B",
+    "conversationId": "7b03418e-019d-49ca-9c07-6f841bebda4b",
+    "usage": {
+      "input_tokens": 27889,
+      "output_tokens": 823,
+      "thinking_tokens": 599,
+      "cache_read_tokens": 58925,
+      "total_tokens": 28712
+    },
+    "durationSeconds": 19.2439441,
+    "correct": true,
+    "response": "LINE=1337\nCODE=E_SHARD_FLUSH_7F3A",
+    "steps": 4,
+    "peakContext": 22903,
+    "sumInput": 27889,
+    "sumCache": 58925,
+    "sumOutput": 823,
+    "tools": {
+      "read_file": 3,
+      "call_mcp_tool": 1
+    },
+    "elapsedMs": 19244
+  },
+  {
+    "name": "log-r2-A",
+    "task": "log",
+    "rep": 2,
+    "side": "A",
+    "startedAt": "2026-12-21T12:39:51.714Z",
+    "elapsedMs": 26155,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "e2795594-53b1-48f4-9810-9ffa52ec41c4",
+    "response": "LINE=1337\nCODE=E_SHARD_FLUSH_7F3A",
+    "correct": true,
+    "usage": {
+      "input_tokens": 25265,
+      "output_tokens": 627,
+      "thinking_tokens": 489,
+      "cache_read_tokens": 35039,
+      "total_tokens": 25892
+    },
+    "durationSeconds": 24.314094,
+    "transcriptMissing": false,
+    "steps": 3,
+    "peakContext": 21159,
+    "sumInput": 25265,
+    "sumCache": 35039,
+    "sumOutput": 627,
+    "tools": {
+      "run_command": 1,
+      "read_file": 1
+    },
+    "readResultBytesApprox": 0
+  },
+  {
+    "name": "log-r2-B",
+    "task": "log",
+    "rep": 2,
+    "side": "B",
+    "startedAt": "2026-12-21T12:40:20.332Z",
+    "elapsedMs": 21515,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "7fc39200-9f6c-4805-ad20-06d729af1231",
+    "response": "LINE=1337\nCODE=E_SHARD_FLUSH_7F3A",
+    "correct": true,
+    "usage": {
+      "input_tokens": 28203,
+      "output_tokens": 1064,
+      "thinking_tokens": 791,
+      "cache_read_tokens": 64435,
+      "total_tokens": 29267
+    },
+    "durationSeconds": 19.824248,
+    "transcriptMissing": false,
+    "steps": 4,
+    "peakContext": 25230,
+    "sumInput": 28203,
+    "sumCache": 64435,
+    "sumOutput": 1064,
+    "tools": {
+      "read_file": 4,
+      "call_mcp_tool": 1
+    },
+    "readResultBytesApprox": 0
+  },
+  {
+    "name": "log-r3-A",
+    "task": "log",
+    "rep": 3,
+    "side": "A",
+    "startedAt": "2026-12-21T12:41:11.279Z",
+    "elapsedMs": 16680,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "b9a6c9dc-0da6-4410-9b8d-bc32fd5a1768",
+    "response": "LINE=1337\nCODE=E_SHARD_FLUSH_7F3A",
+    "correct": true,
+    "usage": {
+      "input_tokens": 41635,
+      "output_tokens": 529,
+      "thinking_tokens": 332,
+      "cache_read_tokens": 88899,
+      "total_tokens": 42164
+    },
+    "durationSeconds": 14.7109708,
+    "transcriptMissing": false,
+    "steps": 4,
+    "peakContext": 37538,
+    "sumInput": 41635,
+    "sumCache": 88899,
+    "sumOutput": 529,
+    "tools": {
+      "read_file": 2,
+      "run_command": 1
+    },
+    "readResultBytesApprox": 46080
+  },
+  {
+    "name": "log-r3-B",
+    "task": "log",
+    "rep": 3,
+    "side": "B",
+    "startedAt": "2026-12-21T12:40:44.350Z",
+    "elapsedMs": 24510,
+    "exitStatus": 0,
+    "signal": null,
+    "parseError": null,
+    "conversationId": "fc77384f-d6c8-450c-9d83-0562005a2eb8",
+    "response": "LINE=1337\nCODE=E_SHARD_FLUSH_7F3A",
+    "correct": true,
+    "usage": {
+      "input_tokens": 27882,
+      "output_tokens": 882,
+      "thinking_tokens": 651,
+      "cache_read_tokens": 58891,
+      "total_tokens": 28764
+    },
+    "durationSeconds": 22.6024702,
+    "transcriptMissing": false,
+    "steps": 4,
+    "peakContext": 22995,
+    "sumInput": 27882,
+    "sumCache": 58891,
+    "sumOutput": 882,
+    "tools": {
+      "read_file": 3,
+      "call_mcp_tool": 1
+    },
+    "readResultBytesApprox": 0
+  }
+]

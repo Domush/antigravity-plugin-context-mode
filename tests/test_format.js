@@ -295,9 +295,9 @@ test("formatToolResultMarkdown - ctx_resume event rawBytes calculation and sessi
     sessionId: "sess-1",
     stats: {
       calls: 3,
-      savedBytes: "5.0 KB",
-      savingsPercent: "80%",
-      tokensSaved: 1280
+      netSavedBytes: 5120,
+      netSavingsPercent: "80%",
+      estimatedTokensSaved: 1280
     },
     recentSources: [
       {
@@ -323,7 +323,7 @@ test("formatToolResultMarkdown - ctx_resume event rawBytes calculation and sessi
     ]
   });
   assert.ok(summaryMd.includes("- **Session:** `sess-1`"));
-  assert.ok(summaryMd.includes("- **Stats:** 3 calls | 5.0 KB saved (80%) | ~1280 tokens saved"));
+  assert.ok(summaryMd.includes("- **Stats:** 3 calls | 5.0 KB net saved (80%) | ~1280 estimated tokens saved"));
   assert.ok(summaryMd.includes("| dir\\|name file.log | file | 2.0 KB | 4 | 2026-11-26 |"));
   assert.ok(summaryMd.includes("| 1 | ctx_search | search | a\\|b | OK | 3.0 KB -> 512 B | antigravity |"));
 
@@ -336,11 +336,11 @@ test("formatToolResultMarkdown - ctx_stats, ctx_doctor, ctx_purge, and unknown f
   const statsMd = formatToolResultMarkdown("ctx_stats", {
     stats: {
       calls: 5,
-      totalRawBytes: 10240,
-      totalReturnedBytes: 2048,
-      tokensKeptOut: 2048,
-      keptOutBytes: 8192,
-      savingsPercent: 80,
+      baselineBytes: 10240,
+      returnedBytes: 2048,
+      estimatedTokensSaved: 2048,
+      netSavedBytes: 8192,
+      netSavingsPercent: 80,
       activeCutoffFormatted: "8.0 KB (8,192 bytes)",
       maxAutoIndexFormatted: "2.00 MB (2,097,152 bytes)",
       exemptCategories: ["images", "archives"],
@@ -350,6 +350,12 @@ test("formatToolResultMarkdown - ctx_stats, ctx_doctor, ctx_purge, and unknown f
     report: "summary report line"
   });
   assert.ok(statsMd.startsWith("## ctx_stats\n\n- **Total Operations:** 5"));
+  assert.ok(statsMd.includes("- **Full Input Avoided (est.):** 10.0 KB (10,240 bytes"));
+  assert.ok(statsMd.includes("- **Returned to LLM (recorded):** 2.0 KB (2,048 bytes"));
+  assert.ok(statsMd.includes("- **Net Saved (est.):** 8.0 KB (8,192 bytes)"));
+  assert.ok(statsMd.includes("- **Net Reduction (est.):** 80%"));
+  assert.ok(statsMd.includes("- **Est. Tokens Saved:** ~2,048 tokens"));
+  assert.ok(statsMd.includes("- **Indexed Corpus (not savings):** 0 B in 0 sources / 0 chunks"));
   assert.ok(statsMd.includes("- **Exempt Categories:** images, archives"));
   assert.ok(statsMd.includes("- **Exempt Extensions:** 3 extensions"));
   assert.ok(statsMd.includes("- **Custom Exemptions:** .bak"));

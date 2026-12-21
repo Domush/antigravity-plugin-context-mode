@@ -366,11 +366,30 @@ async function recordInterception({ sessionId, agent, cwd, toolName, path: targe
         bytes: size || 0,
         body: reason,
         sandboxBytes: size || 0,
-        returnedBytes: 0
+        returnedBytes: Buffer.byteLength(reason || "", "utf8")
       });
     });
   } catch {
     // Non-blocking: database recording failure must never crash the hook
+  }
+}
+
+/**
+ * Byte size of the lines the model actually asked to read. The full file size
+ * is not the counterfactual when a wide (but bounded) line range was blocked.
+ */
+function measureRequestedReadBytes(absPath, startLine, endLine, totalSize) {
+  if (startLine <= 1 && endLine === null) return totalSize;
+  // Avoid slurping huge files into hook memory just to measure a range.
+  if (totalSize > 8 * 1024 * 1024) return totalSize;
+  try {
+    const lines = fs.readFileSync(absPath, "utf8").split(/\r?\n/);
+    const from = Math.max(0, startLine - 1);
+    const to = endLine === null ? lines.length : Math.min(lines.length, endLine);
+    if (to <= from) return 0;
+    return Buffer.byteLength(lines.slice(from, to).join("\n"), "utf8");
+  } catch {
+    return totalSize;
   }
 }
 
@@ -840,6 +859,7 @@ async function main() {
                   : "";
               const maxAutoIndexBytes = await getMaxAutoIndexBytes(sessionId, store, cwd);
               const targetPath = resolveFilePath(absPath, cwd) || filePath;
+              const requestedReadBytes = measureRequestedReadBytes(absPath, startLine, endLine, stat.size);
 
               let isAutoIndexed = false;
               if (maxAutoIndexBytes > 0 && stat.size <= maxAutoIndexBytes && store) {
@@ -882,7 +902,7 @@ async function main() {
                 cwd,
                 toolName,
                 path: targetPath,
-                size: stat.size,
+                size: requestedReadBytes,
                 reason,
                 store
               });

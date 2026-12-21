@@ -90,38 +90,38 @@
     <!-- Compact Telemetry & Savings Card -->
     <div class="p-3 rounded-xl bg-[#181a28] border border-white/[0.07] space-y-2.5">
       <!-- Scope / Timestamp + Savings Bar -->
-      <div class="space-y-1.5" title="Context Savings: Kept out of context (Green) vs Returned to context (Rose)">
+      <div class="space-y-1.5" title="Estimated net payload reduction: counterfactual full input avoided (Green) vs bytes returned to the LLM (Rose). Not total context window usage.">
         <div class="flex justify-between items-center gap-2 text-[11px]">
           <span id="telemetry-source" class="text-slate-400 font-mono truncate">CONVERSATION</span>
           <div class="flex items-center gap-2 flex-shrink-0 font-mono">
             <span id="last-updated-text" class="text-[10px] text-slate-500">Updating...</span>
-            <span id="comparison-badge" class="font-bold text-[#00e599]">--% saved</span>
+            <span id="comparison-badge" class="font-bold text-[#00e599]">--% net est.</span>
           </div>
         </div>
         <div class="w-full h-1.5 rounded-full bg-[#23273c] overflow-hidden flex">
-          <div id="bar-saved-fill" class="h-full bg-[#00e599] transition-all duration-500" style="width: 0%;" title="Kept out of context"></div>
-          <div id="bar-used-fill" class="h-full bg-[#f43f5e] transition-all duration-500" style="width: 0%;" title="Returned to context"></div>
+          <div id="bar-saved-fill" class="h-full bg-[#00e599] transition-all duration-500" style="width: 0%;" title="Net avoided (est.)"></div>
+          <div id="bar-used-fill" class="h-full bg-[#f43f5e] transition-all duration-500" style="width: 0%;" title="Returned to LLM"></div>
         </div>
       </div>
 
       <!-- Compact 3-Column Metrics Strip -->
       <div class="grid grid-cols-3 divide-x divide-white/[0.06] pt-1 text-center">
-        <!-- Saved Tokens -->
-        <div class="px-2" title="Calculated tokens saved (~4 bytes per token) by keeping large files and outputs out of context">
-          <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Saved Tokens</div>
+        <!-- Estimated Net Saved Tokens -->
+        <div class="px-2" title="Estimated net tokens saved (net bytes / 4 heuristic, not tokenizer-measured). Counterfactual baseline: unique intercepted files + full outputs minus all recorded tool payloads.">
+          <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Est. Net Tokens</div>
           <div id="tokens-preserved" class="text-base sm:text-lg font-extrabold text-[#818cf8] font-mono tracking-tight mt-0.5">~--</div>
-          <div class="text-[10px] text-slate-500 font-mono"><span id="kept-out-kb" class="text-slate-300">-- KB</span> kept out</div>
+          <div class="text-[10px] text-slate-500 font-mono"><span id="kept-out-kb" class="text-slate-300">-- KB</span> net saved</div>
         </div>
 
         <!-- Data Filtered -->
-        <div class="px-2" title="Total raw data intercepted versus the compact slice actually returned into context">
-          <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Data Filtered</div>
+        <div class="px-2" title="Estimated counterfactual full input avoided versus the bytes actually returned to the LLM">
+          <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Input Avoided (est.)</div>
           <div class="text-xs sm:text-sm font-bold font-mono mt-1 flex items-center justify-center gap-1 flex-wrap">
             <span id="total-raw" class="text-white">-- KB</span>
             <span class="text-slate-500">→</span>
             <span id="total-returned" class="text-cyan-400">-- B</span>
           </div>
-          <div class="text-[10px] text-slate-500 font-mono mt-0.5">Raw → LLM</div>
+          <div class="text-[10px] text-slate-500 font-mono mt-0.5">Avoided → Returned</div>
         </div>
 
         <!-- Search Index Chunks -->
@@ -825,12 +825,12 @@
           dbSizeEl.innerText = `${formatBytes(s.dbSizeBytes)} / ${capText}`;
         }
 
-        const totalRaw = Number(s.totalRawBytes || 0);
-        const totalRet = Number(s.totalReturnedBytes || 0);
-        const keptOut = Number(s.keptOutBytes !== undefined ? s.keptOutBytes : Math.max(0, totalRaw - totalRet));
-        const rawRate = totalRaw > 0 ? ((keptOut / totalRaw) * 100) : Number(s.savingsPercent || 0);
+        const totalRaw = Number(s.baselineBytes || 0);
+        const totalRet = Number(s.returnedBytes || 0);
+        const keptOut = Number(s.netSavedBytes !== undefined ? s.netSavedBytes : Math.max(0, totalRaw - totalRet));
+        const rawRate = totalRaw > 0 ? ((keptOut / totalRaw) * 100) : Number(s.netSavingsPercent || 0);
         const rateStr = rawRate.toFixed(1) + "%";
-        const tokensPreserved = Number(s.tokensKeptOut !== undefined ? s.tokensKeptOut : Math.round(keptOut / 4));
+        const tokensPreserved = Number(s.estimatedTokensSaved !== undefined ? s.estimatedTokensSaved : Math.round(keptOut / 4));
         const chunks = Number(s.chunksCount || 0);
         const sources = Number(s.sourcesCount || 0);
 
@@ -851,12 +851,12 @@
           const savedPct = Math.max(0, Math.min(100, rawRate));
           const usedPct = Math.max(0, 100 - savedPct);
 
-          if (badgeEl) badgeEl.innerText = `${rateStr} saved`;
+          if (badgeEl) badgeEl.innerText = `${rateStr} net est.`;
           if (savedFillEl) savedFillEl.style.width = `${savedPct}%`;
           if (usedFillEl) usedFillEl.style.width = `${usedPct}%`;
         } else {
           const savedPct = Math.max(0, Math.min(100, rawRate));
-          if (badgeEl) badgeEl.innerText = rawRate > 0 ? `${rateStr} saved` : "0.0% saved";
+          if (badgeEl) badgeEl.innerText = rawRate > 0 ? `${rateStr} net est.` : "0.0% net est.";
           if (savedFillEl) savedFillEl.style.width = `${savedPct}%`;
           if (usedFillEl) usedFillEl.style.width = '0%';
         }
@@ -908,7 +908,7 @@
                   </div>
                   <div class="flex items-center gap-1.5 flex-shrink-0 font-mono text-[11px]">
                     <span class="text-rose-400 font-bold">${formatBytes(ev.sandbox_bytes || 0)}</span>
-                    <span class="text-slate-500 text-[10px]">saved</span>
+                    <span class="text-slate-500 text-[10px]">avoided</span>
                   </div>
                 </div>
               `);

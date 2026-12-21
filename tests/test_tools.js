@@ -134,7 +134,10 @@ test("ctx_stats - auto fallback respects source-only activity and explicit reset
     });
     const sourceOnly = await tools.ctx_stats();
     assert.equal(sourceOnly.stats.statsScope, "session");
-    assert.ok(sourceOnly.stats.totalRawBytes > 0);
+    assert.equal(sourceOnly.stats.baselineBytes, 0);
+    assert.equal(sourceOnly.stats.netSavedBytes, 0);
+    assert.equal(sourceOnly.stats.netSavingsPercent, 0);
+    assert.ok(sourceOnly.stats.indexedCorpusBytes > 0);
 
     store.recordEvent({
       sessionId: "other-session",
@@ -153,6 +156,38 @@ test("ctx_stats - auto fallback respects source-only activity and explicit reset
     assert.equal(reset.stats.statsScope, "session");
     assert.equal(reset.stats.calls, 0);
     assert.match(reset.report, /Stats Scope:\s+session/);
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("ctx_execute - returnedBytes includes the truncation guidance", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-exec-truncation-"));
+  const store = new ContextModeStore({ dbPath: path.join(tmpDir, "trunc.db") });
+  const tools = createTools({
+    store,
+    getCwd: () => tmpDir,
+    getSessionId: () => "truncation-session"
+  });
+
+  try {
+    const execRes = await tools.ctx_execute({
+      language: "javascript",
+      code: "process.stdout.write('A'.repeat(8000));",
+      intent: "Verify truncation-guidance accounting"
+    });
+    assert.equal(execRes.ok, true);
+    assert.equal(execRes.rawBytes, 8000);
+    assert.ok(execRes.output.includes("truncated to protect context window"));
+    assert.equal(execRes.returnedBytes, Buffer.byteLength(execRes.output, "utf8"));
+    assert.ok(execRes.returnedBytes > 4096);
+    assert.ok(execRes.returnedBytes < execRes.rawBytes);
+
+    const stats = store.getStats("truncation-session");
+    assert.equal(stats.baselineBytes, 8000);
+    assert.equal(stats.returnedBytes, execRes.returnedBytes);
+    assert.equal(stats.netSavedBytes, 8000 - execRes.returnedBytes);
   } finally {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

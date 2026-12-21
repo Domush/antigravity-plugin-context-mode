@@ -131,7 +131,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "ctx_stats",
     description:
-      "Show context window savings report (raw bytes vs tokens returned to LLM, savings percentage, and database metrics).",
+      "Show the estimated net payload reduction report (unique intercepted files + full outputs as the counterfactual baseline, recorded payloads returned to the LLM, net saved bytes, bytes/4 estimated tokens, indexed corpus, and database metrics).",
     inputSchema: {
       type: "object",
       properties: {

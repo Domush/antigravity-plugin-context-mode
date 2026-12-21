@@ -1,6 +1,6 @@
 # Antigravity Context Mode
 
-> **Stop context bloat. Save 90%+ of your prompt tokens. Keep your agent fast, focused, and sharp.**
+> **Stop context bloat. Keep large tool payloads out of your context window. Keep your agent fast, focused, and sharp.**
 
 [![npm version](https://img.shields.io/npm/v/antigravity-plugin-context-mode.svg)](https://www.npmjs.com/package/antigravity-plugin-context-mode)
 [![Live Simulator](https://img.shields.io/badge/Live%20Simulator-domush.github.io-10b981?style=flat&logo=github)](https://domush.github.io/antigravity-plugin-context-mode/)
@@ -8,7 +8,7 @@
 [![Zero Runtime Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)]()
 [![Antigravity App Compatible](https://img.shields.io/badge/Antigravity%20App-Native%20Plugin-6366f1.svg)]()
 
-**Antigravity Context Mode** is a free, local-first plugin for the **Google Antigravity App and Antigravity CLI**. It prevents terminal commands, build logs, and multi-megabyte source files from flooding your conversation history — saving thousands of tokens per turn and stopping "agent amnesia" in its tracks.
+**Antigravity Context Mode** is a free, local-first plugin for the **Google Antigravity App and Antigravity CLI**. It prevents terminal commands, build logs, and multi-megabyte source files from flooding your conversation history — keeping large payloads out of the model's context window and stopping "agent amnesia" in its tracks.
 
 ## Major 2.0 update - Update now. See table below for details
 
@@ -37,6 +37,8 @@ Restart or open the **Google Antigravity App**, and Context Mode is active immed
 Context Mode also works in the **Antigravity CLI** (`agy`). The CLI starts plugin MCP servers from the plugin folder, so Context Mode uses the workspace and conversation reported by its `SessionStart` and `PreInvocation` hooks. Worktree-scoped `ctx_search` resolves relative paths against the conversation workspace, and conversation-scoped statistics remain attached to the conversation across fresh server processes such as `agy --print`.
 
 `ctx_stats` reports the current conversation by default. When that conversation has no activity yet, it shows clearly labelled all-time totals. Pass `scope: "session"` or `scope: "all"` to choose the view explicitly.
+
+`ctx_stats` reports a **counterfactual payload estimate**, not a tokenizer or host-billing measurement. It counts each intercepted file read once per conversation plus full execution outputs as avoided input, subtracts every recorded payload returned to the model (searches, previews, and interception guidance), and reports indexed corpus bytes separately because indexing a directory does not prove the model would have read those files. Proactive search-only activity is not credited as savings: the estimate covers payloads that were actually intercepted or truncated. `Est. Tokens Saved` uses a fixed bytes / 4 heuristic. Real savings depend on the task and are best validated with paired with-plugin / without-plugin runs.
 
 ---
 
@@ -82,11 +84,11 @@ When an AI coding agent executes tools, standard workflows dump everything direc
 
 ---
 
-## Proven Results
+## Example Payload Reductions
 
-Tested live on real-world build logs and source files in the Antigravity App:
+Illustrative comparisons on real-world build logs and source files in the Antigravity App. "Without" is the full read the tool would have received; "With" is the compact payload actually returned:
 
-| Operation | Without Context Mode | With Context Mode | Savings |
+| Operation | Without Context Mode | With Context Mode | Payload reduction |
 | :--- | :---: | :---: | :---: |
 | **Parsing 665-line Unity Editor.log** | 65,242 B (~16,300 tokens) | **550 B (~137 tokens)** | **99.2% saved** |
 | **Full File Read on 40 KB component** | 40,960 B (~10,240 tokens) | Intercepted & paged to 50 lines (**~800 tokens**) | **92.1% saved** |
@@ -102,7 +104,7 @@ Tested live on real-world build logs and source files in the Antigravity App:
 * ⚡ **Thinking in Code**: Filters multi-thousand-line outputs in 50 ms via local sandboxed scripts.
 * 🔍 **Project-Scoped FTS5 Search**: Isolates searches and indexed files strictly per workspace by default, supports multi-directory path arrays and explicit global search overrides, and respects `.gitignore` rules during broad directory scans.
 * ⚙️ **Layered JSON Configuration & Automatic Retention**: Customize cutoffs, scan limits, ignored folders, and retention rules via `~/.context-mode/context-mode.json` or per-project `.agents/context-mode.json`, with automatic age-based pruning and incremental space reclamation under a 500 MB database ceiling.
-* 📊 **Built-In Sidecar Dashboard**: Real-time stats pane inside Antigravity showing tokens kept out of context.
+* 📊 **Built-In Sidecar Dashboard**: Real-time stats pane inside Antigravity showing estimated net payload savings, returned payload, and indexed corpus size.
 * 🔒 **100% Local & Private**: All indexed data stays on your machine in `~/.context-mode/context.db`. Zero network calls.
 * 📦 **Zero Dependencies**: Pure native Node.js (`node:sqlite`). No native builds, no `node-gyp`.
 
@@ -133,7 +135,7 @@ Once installed, Context Mode provides 7 specialized tools under `context-mode_ct
 | **`ctx_execute`** | Runs sandboxed Node.js, Python, PowerShell, or Shell scripts across Windows, macOS, and Linux to inspect files and extract answers without context dumps. |
 | **`ctx_search`** | Searches pre-indexed workspace content by default, or auto-indexes files, directories, path arrays, and URLs Just-In-Time using local SQLite FTS5 BM25 + Trigram RRF. |
 | **`ctx_batch`** | Runs multiple terminal commands in batch and indexes the combined output. |
-| **`ctx_stats`** | Displays a formatted context savings report and token metrics. Defaults to the current conversation and falls back to clearly labelled all-time totals when the conversation has no activity. |
+| **`ctx_stats`** | Displays a byte-based payload reduction estimate: unique intercepted files plus full execution outputs as the counterfactual baseline, recorded payloads actually returned to the LLM, net saved bytes, an estimated token figure (bytes / 4 heuristic), and the separately reported indexed corpus. Defaults to the current conversation and falls back to a clearly labelled all-time total when the conversation has no activity. |
 | **`ctx_resume`** | Returns recent indexed sources and state pointers after context compactions. |
 | **`ctx_doctor`** | Checks SQLite database health, WAL mode, and platform runtimes. |
 | **`ctx_purge`** | Clears stored sources and events from SQLite. |

@@ -71,9 +71,9 @@ test("ContextModeStore - initialization, FTS5 schema, indexing, and RRF search",
 
     const stats = store.getStats("session-1");
     assert.equal(stats.calls, 1);
-    assert.ok(stats.totalRawBytes >= 2048);
-    assert.equal(stats.totalReturnedBytes, 256);
-    assert.ok(stats.savingsPercent > 80);
+    assert.ok(stats.baselineBytes >= 2048);
+    assert.equal(stats.returnedBytes, 256);
+    assert.ok(stats.netSavingsPercent > 80);
 
     // Resume state
     const state = store.getResumeState("session-1");
@@ -256,11 +256,11 @@ test("ContextModeStore - accurate context saved calculations without double-coun
 
     const s1 = store.getStats(convId);
     // Raw bytes must be exactly 10,000 (NOT double-counted to 20,000!)
-    assert.equal(s1.totalRawBytes, 10000);
-    assert.equal(s1.totalReturnedBytes, 2000);
-    assert.equal(s1.keptOutBytes, 8000);
-    assert.equal(s1.savingsPercent, 80.0);
-    assert.equal(s1.tokensKeptOut, 2000);
+    assert.equal(s1.baselineBytes, 10000);
+    assert.equal(s1.returnedBytes, 2000);
+    assert.equal(s1.netSavedBytes, 8000);
+    assert.equal(s1.netSavingsPercent, 80.0);
+    assert.equal(s1.estimatedTokensSaved, 2000);
 
     // 2. Record an interception event (blocked a 40,000 byte un-paged read)
     store.recordEvent({
@@ -275,11 +275,11 @@ test("ContextModeStore - accurate context saved calculations without double-coun
     });
 
     const s2 = store.getStats(convId);
-    assert.equal(s2.totalRawBytes, 50000);
-    assert.equal(s2.totalReturnedBytes, 2000);
-    assert.equal(s2.keptOutBytes, 48000);
-    assert.equal(s2.savingsPercent, 96.0);
-    assert.equal(s2.tokensKeptOut, 12000);
+    assert.equal(s2.baselineBytes, 50000);
+    assert.equal(s2.returnedBytes, 2000);
+    assert.equal(s2.netSavedBytes, 48000);
+    assert.equal(s2.netSavingsPercent, 96.0);
+    assert.equal(s2.estimatedTokensSaved, 12000);
 
     // 3. Passthrough command event (returned everything, 0 saved, must not penalize other savings)
     store.recordEvent({
@@ -294,14 +294,129 @@ test("ContextModeStore - accurate context saved calculations without double-coun
     });
 
     const s3 = store.getStats(convId);
-    assert.equal(s3.totalRawBytes, 51500);
-    assert.equal(s3.totalReturnedBytes, 3500);
-    assert.equal(s3.keptOutBytes, 48000); // 48,000 preserved, not reduced by the passthrough!
-    assert.equal(s3.savingsPercent, 93.2);
+    assert.equal(s3.baselineBytes, 51500);
+    assert.equal(s3.returnedBytes, 3500);
+    assert.equal(s3.netSavedBytes, 48000); // 48,000 preserved, not reduced by the passthrough!
+    assert.equal(s3.netSavingsPercent, 93.2);
 
     // 4. Verify getResumeState returns agent information for subagent
     const resume = store.getResumeState(convId, 10);
     assert.ok(resume.recentEvents.some(e => e.agent === "researcher-subagent"));
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("ContextModeStore - net stats exclude indexed corpus, dedupe reads, and count search returns", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-test-net-stats-"));
+  const store = new ContextModeStore({ dbPath: path.join(tmpDir, "test.db") });
+
+  try {
+    const convId = "test-conv-net";
+
+    // Auto-indexed corpus (e.g. from a directory scan) must never count as savings.
+    store.indexContent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "file",
+      label: "scan.md",
+      path: "scan.md",
+      content: "S".repeat(50000)
+    });
+
+    // Same file blocked twice (e.g. after an edit). Only one counterfactual read.
+    // A legacy row without returnedBytes still counts the persisted reason text.
+    store.recordEvent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "interception",
+      tool: "read_file",
+      path: "src/big.cs",
+      ok: 0,
+      bytes: 10000,
+      sandboxBytes: 10000,
+      body: "x".repeat(400)
+    });
+    store.recordEvent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "interception",
+      tool: "read_file",
+      path: "src/big.cs",
+      ok: 0,
+      bytes: 12000,
+      sandboxBytes: 12000,
+      returnedBytes: 400,
+      body: "x".repeat(400)
+    });
+    // A different file in the same session is a separate baseline read.
+    store.recordEvent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "interception",
+      tool: "read_file",
+      path: "src/other.cs",
+      ok: 0,
+      bytes: 5000,
+      sandboxBytes: 5000,
+      returnedBytes: 300,
+      body: "y".repeat(300)
+    });
+    // Search results are spent context, never a baseline.
+    store.recordEvent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "search",
+      tool: "ctx_search",
+      path: "src/big.cs",
+      bytes: 3000,
+      sandboxBytes: 0,
+      returnedBytes: 3000,
+      body: "ctx_search: 2 hits"
+    });
+    // Execution: the full output is the counterfactual, the preview is returned.
+    store.recordEvent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "execution",
+      tool: "ctx_execute",
+      bytes: 8000,
+      sandboxBytes: 8000,
+      returnedBytes: 1000,
+      body: "z".repeat(1000)
+    });
+
+    const s = store.getStats(convId);
+    assert.equal(s.calls, 5);
+    assert.equal(s.baselineBytes, 12000 + 5000 + 8000);
+    assert.equal(s.returnedBytes, 400 + 400 + 300 + 3000 + 1000);
+    assert.equal(s.netSavedBytes, 25000 - 5100);
+    assert.equal(s.estimatedTokensSaved, Math.round(19900 / 4));
+    assert.equal(s.netSavingsPercent, Number(((19900 / 25000) * 100).toFixed(1)));
+    assert.ok(s.indexedCorpusBytes >= 50000);
+    assert.ok(s.netSavedBytes <= s.baselineBytes);
+
+    // The same path in another conversation is another counterfactual read.
+    store.recordEvent({
+      sessionId: "test-conv-net-2",
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "interception",
+      tool: "read_file",
+      path: "src/big.cs",
+      bytes: 12000,
+      sandboxBytes: 12000,
+      returnedBytes: 100,
+      body: "a".repeat(100)
+    });
+    assert.equal(store.getStats("all").baselineBytes, 37000);
   } finally {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

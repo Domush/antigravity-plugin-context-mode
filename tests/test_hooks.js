@@ -282,8 +282,9 @@ test("PreToolUse hook - denies un-paged .md and .cs files with quoted Path and r
     const store = new ContextModeStore();
     const stats = store.getStats(testConv);
     assert.ok(stats.calls >= 2, `Expected at least 2 calls, got ${stats.calls}`);
-    assert.ok(stats.keptOutBytes > 20000, `Expected >20KB kept out, got ${stats.keptOutBytes}`);
-    assert.equal(stats.savingsPercent, 100);
+    assert.ok(stats.netSavedBytes > 20000, `Expected >20KB net saved, got ${stats.netSavedBytes}`);
+    assert.ok(stats.returnedBytes > 0, "Expected interception guidance to count as returned bytes");
+    assert.ok(stats.netSavingsPercent > 95 && stats.netSavingsPercent < 100);
   } finally {
     fs.unlinkSync(tmpMd);
     fs.unlinkSync(tmpCs);
@@ -672,9 +673,11 @@ test("PreToolUse hook - applies to subagents and primary agents alike and shares
     // 4. Verify both interceptions are recorded under the shared conversation ID
     const stats = store.getStats(primaryConvId);
     assert.equal(stats.calls, 2);
-    assert.equal(stats.totalRawBytes, 70000); // 35k + 35k
-    assert.equal(stats.keptOutBytes, 70000);
-    assert.equal(stats.savingsPercent, 100);
+    // The same file blocked twice in one conversation is one counterfactual read.
+    assert.equal(stats.baselineBytes, 35000);
+    assert.ok(stats.returnedBytes > 0);
+    assert.ok(stats.netSavedBytes < 35000 && stats.netSavedBytes > 33000);
+    assert.ok(stats.netSavingsPercent > 90 && stats.netSavingsPercent < 100);
 
     // 5. Verify the resume state includes the subagent's role
     const resume = store.getResumeState(primaryConvId, 10);
@@ -858,6 +861,35 @@ test("PreToolUse hook - source file allowlist defaults to disabled and ignores i
     }
   } finally {
     fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - wide line-range denial records requested range bytes, not whole file", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const tmpFile = path.join(os.tmpdir(), `ctxm-range-${Date.now()}.txt`);
+  const lines = Array.from({ length: 700 }, (_, i) => `line ${i} ${"q".repeat(40)}`);
+  fs.writeFileSync(tmpFile, lines.join("\n"));
+  const testConv = `test-conv-range-${Date.now()}`;
+
+  try {
+    const res = await runHook(hookFile, {
+      conversationId: testConv,
+      toolCall: {
+        name: "read_file",
+        args: { Path: tmpFile, StartLine: 10, EndLine: 250 }
+      }
+    });
+    assert.equal(res.decision, "deny");
+
+    const store = new ContextModeStore();
+    const stats = store.getStats(testConv);
+    const expected = Buffer.byteLength(lines.slice(9, 250).join("\n"), "utf8");
+    assert.equal(stats.baselineBytes, expected);
+    assert.ok(expected < fs.statSync(tmpFile).size);
+    assert.equal(stats.returnedBytes, Buffer.byteLength(res.reason, "utf8"));
+    store.close();
+  } finally {
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
   }
 });
 
