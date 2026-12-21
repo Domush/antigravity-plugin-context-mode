@@ -2,6 +2,12 @@
 
 All notable changes to `antigravity-plugin-context-mode` will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Antigravity CLI session context**: the `SessionStart` and `PreInvocation` hooks share the conversation ID and workspace reported by `agy` with the plugin's MCP server. Relative and pathless `ctx_search` calls use the conversation workspace, and conversation statistics persist across fresh MCP server processes such as `agy --print`.
+- **`ctx_stats` scope**: an empty current conversation now shows clearly labelled all-time totals instead of zeros. Use the optional `scope: "session" | "all" | "auto"` argument to choose the view explicitly.
+
 ## [2.1.1] - 2026-12-06
 
 ### Improved

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { isExecutedAsMain } from "../lib/platform.js";
+import { saveHostContextForPayload } from "../lib/host-context.js";
 import { ContextModeStore } from "../lib/store.js";
 import { resolveSharedSessionId } from "./pre-tool-use.js";
 import { buildStatusMessage } from "./session-start.js";
@@ -31,6 +32,13 @@ async function main() {
 
   const cwd = payload.cwd || process.cwd();
   const sessionId = resolveSharedSessionId(payload);
+  // A resumed conversation can run in a fresh agy process without a new
+  // SessionStart. Refresh it on the first model call of a turn so the new
+  // MCP server sees the active workspace and conversation.
+  const invocationNum = Number(payload.invocationNum ?? 0);
+  if (!Number.isFinite(invocationNum) || invocationNum === 0) {
+    saveHostContextForPayload(payload, sessionId);
+  }
 
   try {
     const store = new ContextModeStore({ cwd });

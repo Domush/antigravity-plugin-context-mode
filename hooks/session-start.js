@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { isExecutedAsMain } from "../lib/platform.js";
+import { saveHostContextForPayload } from "../lib/host-context.js";
 import { ContextModeStore, formatExemptSummary } from "../lib/store.js";
 import { resolveSharedSessionId, formatBytes, getMaxLineRange } from "./pre-tool-use.js";
 
@@ -61,6 +62,10 @@ async function main() {
 
   const cwd = payload.cwd || process.cwd();
   const sessionId = resolveSharedSessionId(payload);
+  // The CLI starts its MCP server in the plugin folder with no workspace or
+  // session in initialize. Leave the hook-observed context where the server
+  // can find it for the same host process.
+  saveHostContextForPayload(payload, sessionId);
   let cutoff = 8192;
   let exemptCats = [];
   let exemptExts = [];

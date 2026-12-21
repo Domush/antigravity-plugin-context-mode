@@ -76,9 +76,9 @@ Executes multiple shell commands in batch. The combined outputs are indexed and 
 ```
 
 ### 5. `ctx_stats`
-Generates a token savings and status report showing active cutoff, exempt categories, raw bytes handled, and estimated tokens kept out of the model's context window:
+Generates a token savings and status report showing active cutoff, exempt categories, raw bytes handled, and estimated tokens kept out of the model's context window. It reports the current conversation by default; when that conversation has no activity yet it falls back to clearly labelled all-time totals. Pass `scope: "session"` for only the current conversation, or `scope: "all"` for all-time totals:
 ```json
-{}
+{ "scope": "auto" }
 ```
 
 ### 6. `ctx_doctor`

@@ -7,6 +7,7 @@ import { ContextModeStore } from "./lib/store.js";
 import { createTools } from "./lib/tools.js";
 import { formatToolResultMarkdown } from "./lib/format.js";
 import { loadPackageVersion, runCli } from "./lib/cli.js";
+import { readHostContext } from "./lib/host-context.js";
 import { fileUriToPath } from "./lib/platform.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,7 +19,7 @@ if (cliResult.handled) {
 }
 
 const store = new ContextModeStore();
-let currentCwd = process.cwd();
+let currentCwd = null;
 const EPHEMERAL_SESSION_ID = `mcp:${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
 
 function resolveEnvSessionId() {
@@ -32,12 +33,15 @@ function resolveEnvSessionId() {
 }
 
 let currentSessionId = resolveEnvSessionId();
+const hostContext = () => readHostContext(process.ppid);
+const activeSessionId = () =>
+  resolveEnvSessionId() || currentSessionId || hostContext()?.sessionId || null;
 
 const tools = createTools({
   store,
-  getCwd: () => currentCwd,
-  getSessionId: () => resolveEnvSessionId() || currentSessionId || EPHEMERAL_SESSION_ID,
-  hasHostSessionId: () => Boolean(resolveEnvSessionId() || currentSessionId)
+  getCwd: () => currentCwd || hostContext()?.cwd || process.cwd(),
+  getSessionId: () => activeSessionId() || EPHEMERAL_SESSION_ID,
+  hasHostSessionId: () => Boolean(activeSessionId())
 });
 
 const TOOL_DEFINITIONS = [
@@ -131,7 +135,13 @@ const TOOL_DEFINITIONS = [
     inputSchema: {
       type: "object",
       properties: {
-        reset: { type: "boolean", description: "Reset session statistics" }
+        reset: { type: "boolean", description: "Reset session statistics" },
+        scope: {
+          type: "string",
+          enum: ["auto", "session", "all"],
+          description:
+            "Statistics scope. 'auto' (default) uses this session, or all-time totals when this session has no activity yet."
+        }
       }
     }
   },

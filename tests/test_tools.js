@@ -112,3 +112,49 @@ test("Tools suite - ctx_execute, ctx_search (JIT indexing), ctx_stats", async ()
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("ctx_stats - auto fallback respects source-only activity and explicit reset", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-stats-scope-"));
+  const store = new ContextModeStore({ dbPath: path.join(tmpDir, "stats.db") });
+  const tools = createTools({
+    store,
+    getCwd: () => tmpDir,
+    getSessionId: () => "source-only-session"
+  });
+
+  try {
+    store.indexContent({
+      sessionId: "source-only-session",
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "file",
+      label: "source-only.txt",
+      path: "source-only.txt",
+      content: "SOURCE_ONLY_ACTIVITY_TOKEN"
+    });
+    const sourceOnly = await tools.ctx_stats();
+    assert.equal(sourceOnly.stats.statsScope, "session");
+    assert.ok(sourceOnly.stats.totalRawBytes > 0);
+
+    store.recordEvent({
+      sessionId: "other-session",
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "search",
+      tool: "ctx_search",
+      ok: 1,
+      bytes: 100,
+      body: "other session",
+      sandboxBytes: 100,
+      returnedBytes: 0
+    });
+
+    const reset = await tools.ctx_stats({ reset: true });
+    assert.equal(reset.stats.statsScope, "session");
+    assert.equal(reset.stats.calls, 0);
+    assert.match(reset.report, /Stats Scope:\s+session/);
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

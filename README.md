@@ -8,7 +8,7 @@
 [![Zero Runtime Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)]()
 [![Antigravity App Compatible](https://img.shields.io/badge/Antigravity%20App-Native%20Plugin-6366f1.svg)]()
 
-**Antigravity Context Mode** is a free, local-first plugin built specifically for the **Google Antigravity App**. It prevents terminal commands, build logs, and multi-megabyte source files from flooding your conversation history — saving thousands of tokens per turn and stopping "agent amnesia" in its tracks.
+**Antigravity Context Mode** is a free, local-first plugin for the **Google Antigravity App and Antigravity CLI**. It prevents terminal commands, build logs, and multi-megabyte source files from flooding your conversation history — saving thousands of tokens per turn and stopping "agent amnesia" in its tracks.
 
 ## Major 2.0 update - Update now. See table below for details
 
@@ -31,6 +31,12 @@ npx antigravity-plugin-context-mode install --workspace
 ```
 
 Restart or open the **Google Antigravity App**, and Context Mode is active immediately (installed into `~/.gemini/config/plugins/context-mode`, or `.gemini/plugins/context-mode` for workspace installs).
+
+### Antigravity CLI sessions
+
+Context Mode also works in the **Antigravity CLI** (`agy`). The CLI starts plugin MCP servers from the plugin folder, so Context Mode uses the workspace and conversation reported by its `SessionStart` and `PreInvocation` hooks. Worktree-scoped `ctx_search` resolves relative paths against the conversation workspace, and conversation-scoped statistics remain attached to the conversation across fresh server processes such as `agy --print`.
+
+`ctx_stats` reports the current conversation by default. When that conversation has no activity yet, it shows clearly labelled all-time totals. Pass `scope: "session"` or `scope: "all"` to choose the view explicitly.
 
 ---
 
@@ -127,7 +133,7 @@ Once installed, Context Mode provides 7 specialized tools under `context-mode_ct
 | **`ctx_execute`** | Runs sandboxed Node.js, Python, PowerShell, or Shell scripts across Windows, macOS, and Linux to inspect files and extract answers without context dumps. |
 | **`ctx_search`** | Searches pre-indexed workspace content by default, or auto-indexes files, directories, path arrays, and URLs Just-In-Time using local SQLite FTS5 BM25 + Trigram RRF. |
 | **`ctx_batch`** | Runs multiple terminal commands in batch and indexes the combined output. |
-| **`ctx_stats`** | Displays a formatted context savings report and token metrics. |
+| **`ctx_stats`** | Displays a formatted context savings report and token metrics. Defaults to the current conversation and falls back to clearly labelled all-time totals when the conversation has no activity. |
 | **`ctx_resume`** | Returns recent indexed sources and state pointers after context compactions. |
 | **`ctx_doctor`** | Checks SQLite database health, WAL mode, and platform runtimes. |
 | **`ctx_purge`** | Clears stored sources and events from SQLite. |

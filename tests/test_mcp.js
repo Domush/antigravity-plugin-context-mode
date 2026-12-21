@@ -6,9 +6,10 @@ import fs from "node:fs";
 import os from "node:os";
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
+import { saveHostContext } from "../lib/host-context.js";
 
-async function withMcpServer(fn) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-mcp-"));
+async function withMcpServer(fn, { dir: reuseDir, keepDir = false } = {}) {
+  const tmpDir = reuseDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-mcp-"));
   const tmpDbPath = path.join(tmpDir, "mcp-test.db");
   const serverPath = path.resolve("server.js");
   const childEnv = { ...process.env, CONTEXT_MODE_DB_PATH: tmpDbPath };
@@ -141,7 +142,9 @@ async function withMcpServer(fn) {
         child.stdin.end();
       });
     }
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (!keepDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -433,5 +436,157 @@ test("MCP Server - initialize accepts rootUri when rootPath is omitted", async (
     assert.equal(searchRes.result.isError, false);
     const md = searchRes.result.content[0].text;
     assert.ok(md.includes("- **Matches:** 1 of 1"), `Expected hit via rootUri cwd, got:\n${md}`);
+  });
+});
+
+test("MCP Server - hook host context supplies an agy-shaped session's cwd and survives a new process", async () => {
+  const sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-agy-host-"));
+  const dbPath = path.join(sharedDir, "mcp-test.db");
+  const workDir = path.join(sharedDir, "project");
+  const sessionId = "agy-host-session-1";
+  const env = { ...process.env, CONTEXT_MODE_DB_PATH: dbPath };
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.writeFileSync(path.join(workDir, "build.log"), "AGY_BRIDGE_TOKEN_12345\n", "utf8");
+
+  const call = async (send, waitForResponse, id, name, args = {}) => {
+    send({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name, arguments: args }
+    });
+    const res = await waitForResponse(id);
+    assert.equal(res.result.isError, false, `${name} failed: ${res.result.content?.[0]?.text}`);
+    return res.result.content[0].text;
+  };
+
+  try {
+    assert.equal(
+      saveHostContext(
+        { sessionId, cwd: workDir, workspacePaths: [workDir] },
+        { pids: [process.pid], env }
+      ),
+      true
+    );
+
+    await withMcpServer(
+      async ({ send, waitForResponse }) => {
+        send({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            clientInfo: { name: "antigravity-client", version: "v1.0.0" }
+          }
+        });
+        await waitForResponse(1);
+
+        const relativeMd = await call(send, waitForResponse, 2, "ctx_search", {
+          queries: ["AGY_BRIDGE_TOKEN_12345"],
+          path: "build.log"
+        });
+        assert.ok(relativeMd.includes("- **Matches:** 1 of 1"), relativeMd);
+
+        const pathlessMd = await call(send, waitForResponse, 3, "ctx_search", {
+          queries: ["AGY_BRIDGE_TOKEN_12345"]
+        });
+        assert.ok(pathlessMd.includes("- **Matches:** 1 of 1"), pathlessMd);
+
+        const doctorMd = await call(send, waitForResponse, 4, "ctx_doctor");
+        assert.ok(!doctorMd.includes("ephemeral session ID"), doctorMd);
+      },
+      { dir: sharedDir, keepDir: true }
+    );
+
+    await withMcpServer(
+      async ({ send, waitForResponse }) => {
+        send({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2024-11-05" }
+        });
+        await waitForResponse(1);
+
+        const statsMd = await call(send, waitForResponse, 2, "ctx_stats");
+        assert.ok(statsMd.includes(`[session: ${sessionId}]`), statsMd);
+        assert.match(statsMd, /\*\*Total Operations:\*\* [1-9]\d*/);
+
+        saveHostContext(
+          { sessionId: "agy-host-session-2", cwd: workDir, workspacePaths: [workDir] },
+          { pids: [process.pid], env }
+        );
+
+        const fallbackMd = await call(send, waitForResponse, 3, "ctx_stats");
+        assert.ok(fallbackMd.includes("[session: agy-host-session-2]"), fallbackMd);
+        assert.ok(fallbackMd.includes("**Stats Scope:** all-time"), fallbackMd);
+        assert.match(fallbackMd, /\*\*Total Operations:\*\* [1-9]\d*/);
+
+        const sessionOnlyMd = await call(send, waitForResponse, 4, "ctx_stats", {
+          scope: "session"
+        });
+        assert.ok(sessionOnlyMd.includes("**Stats Scope:** session"), sessionOnlyMd);
+        assert.ok(sessionOnlyMd.includes("**Total Operations:** 0"), sessionOnlyMd);
+
+        const allTimeMd = await call(send, waitForResponse, 5, "ctx_stats", {
+          scope: "all"
+        });
+        assert.ok(allTimeMd.includes("**Stats Scope:** all-time"), allTimeMd);
+        assert.match(allTimeMd, /\*\*Total Operations:\*\* [1-9]\d*/);
+      },
+      { dir: sharedDir, keepDir: true }
+    );
+  } finally {
+    fs.rmSync(sharedDir, { recursive: true, force: true });
+  }
+});
+
+test("MCP Server - explicit initialize workspace and session override host hook context", async () => {
+  await withMcpServer(async ({ tmpDir, send, waitForResponse }) => {
+    const hookWorkspace = path.join(tmpDir, "hook-workspace");
+    const initWorkspace = path.join(tmpDir, "init-workspace");
+    fs.mkdirSync(hookWorkspace, { recursive: true });
+    fs.mkdirSync(initWorkspace, { recursive: true });
+    fs.writeFileSync(path.join(initWorkspace, "hello.txt"), "INIT_WORKSPACE_TOKEN_4321\n", "utf8");
+    const env = { ...process.env, CONTEXT_MODE_DB_PATH: path.join(tmpDir, "mcp-test.db") };
+    saveHostContext(
+      { sessionId: "hook-session", cwd: hookWorkspace, workspacePaths: [hookWorkspace] },
+      { pids: [process.pid], env }
+    );
+
+    send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        rootPath: initWorkspace,
+        sessionId: "explicit-session"
+      }
+    });
+    await waitForResponse(1);
+
+    send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "ctx_search",
+        arguments: { queries: ["INIT_WORKSPACE_TOKEN_4321"], path: "hello.txt" }
+      }
+    });
+    const searchRes = await waitForResponse(2);
+    assert.equal(searchRes.result.isError, false);
+    assert.ok(searchRes.result.content[0].text.includes("- **Matches:** 1 of 1"), searchRes.result.content[0].text);
+
+    send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "ctx_stats", arguments: {} }
+    });
+    const statsRes = await waitForResponse(3);
+    assert.ok(statsRes.result.content[0].text.includes("[session: explicit-session]"), statsRes.result.content[0].text);
   });
 });

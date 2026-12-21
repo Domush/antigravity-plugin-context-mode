@@ -5,6 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { ContextModeStore } from "../lib/store.js";
+import { readHostContext } from "../lib/host-context.js";
 
 const tmpHookDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-hooks-"));
 const tmpHookDb = path.join(tmpHookDir, "hooks.db");
@@ -13,7 +14,14 @@ process.env.CONTEXT_MODE_DB_PATH = tmpHookDb;
 function runHook(hookPath, stdinJson, env = {}) {
   return new Promise((resolve, reject) => {
     const childEnv = { ...process.env, ...env };
-    delete childEnv.ANTIGRAVITY_CONVERSATION_ID;
+    for (const key of [
+      "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+      "ANTIGRAVITY_PARENT_CONVERSATION_ID",
+      "ANTIGRAVITY_CONVERSATION_ID",
+      "CONVERSATION_ID"
+    ]) {
+      delete childEnv[key];
+    }
     const child = spawn(process.execPath, [hookPath], {
       stdio: ["pipe", "pipe", "pipe"],
       env: childEnv
@@ -469,6 +477,29 @@ test("SessionStart hook - injects status system message and resets session overr
   }
 });
 
+test("SessionStart hook - records the payload workspace and conversation for the MCP server", async () => {
+  const hookFile = path.resolve("hooks/session-start.js");
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-session-host-"));
+
+  try {
+    const result = await runHook(hookFile, {
+      hookEventName: "SessionStart",
+      conversationId: "agy-conv-host-123",
+      cwd: workspace,
+      workspacePaths: [workspace]
+    });
+
+    assert.ok(result.injectSteps);
+    const record = readHostContext(process.pid);
+    assert.ok(record, "expected SessionStart to write a host-context record for its parent process");
+    assert.equal(record.sessionId, "agy-conv-host-123");
+    assert.equal(path.resolve(record.cwd), path.resolve(workspace));
+    assert.deepEqual(record.workspacePaths, [path.resolve(workspace)]);
+  } finally {
+    fs.rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 test("PreToolUse hook - dynamically respects live exempt categories and custom extensions", async () => {
   const hookFile = path.resolve("hooks/pre-tool-use.js");
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-dyn-exempt-"));
@@ -572,6 +603,29 @@ test("PreInvocation hook - announces active limit and exempt files when config c
     assert.ok(msg5.includes(".parquet"));
   } finally {
     store.close();
+  }
+});
+
+test("PreInvocation hook - refreshes host context when a conversation resumes in a new agy process", async () => {
+  const hookFile = path.resolve("hooks/pre-invocation.js");
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-preinv-host-"));
+  const conversationId = `agy-resumed-${Date.now()}`;
+
+  try {
+    const result = await runHook(hookFile, {
+      hookEventName: "PreInvocation",
+      conversationId,
+      cwd: workspace,
+      workspacePaths: [workspace],
+      invocationNum: 0
+    });
+
+    assert.ok(result.injectSteps);
+    const record = readHostContext(process.pid);
+    assert.equal(record?.sessionId, conversationId);
+    assert.equal(path.resolve(record?.cwd || ""), path.resolve(workspace));
+  } finally {
+    fs.rmSync(workspace, { recursive: true, force: true });
   }
 });
 
