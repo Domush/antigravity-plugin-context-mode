@@ -137,6 +137,9 @@ test("ContextModeStore - file category toggles and custom extensions", () => {
     assert.ok(store.getExemptCategories(sid).includes("code"));
     assert.ok(store.getExemptExtensions(sid).includes(".py"));
     assert.ok(store.getExemptExtensions(sid).includes(".js"));
+    assert.ok(store.getExemptExtensions(sid).includes(".lua"));
+    assert.ok(store.getExemptExtensions(sid).includes(".luau"));
+    assert.ok(store.getExemptExtensions(sid).includes(".rb"));
 
     // 3. Toggle code OFF
     store.toggleExemptCategory("code", false, sid);

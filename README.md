@@ -91,7 +91,7 @@ Tested live on real-world build logs and source files in the Antigravity App:
 ## Key Features
 
 * 🛡️ **Automated Interception**: Blocks unbounded file dumps and commands before they bloat your context window.
-* 🧠 **Intelligent Language-Aware Chunking (v2.0)**: Intelligently chunks source code (JS, TS, Python, Java, C#, Go, Rust, Ruby, PHP, C/C++, Shell, SQL), Markdown, JSON, YAML, TOML, HTML/XML, and logs. Never slices methods, headings, or stack traces mid-block.
+* 🧠 **Intelligent Language-Aware Chunking (v2.0)**: Intelligently chunks source code (JS, TS, Python, Java, C#, Go, Rust, Ruby, Luau/Lua, PHP, C/C++, Shell, SQL), Markdown, JSON, YAML, TOML, HTML/XML, and logs. Never slices methods, headings, or stack traces mid-block.
 * 🎯 **Context-Expanding Search Results**: `ctx_search` returns complete source code methods, paragraphs, or markdown sections intact, along with `startLine`, `endLine`, and enclosing scope metadata.
 * ⚡ **Thinking in Code**: Filters multi-thousand-line outputs in 50 ms via local sandboxed scripts.
 * 🔍 **Project-Scoped FTS5 Search**: Isolates searches and indexed files strictly per workspace by default, supports multi-directory path arrays and explicit global search overrides, and respects `.gitignore` rules during broad directory scans.

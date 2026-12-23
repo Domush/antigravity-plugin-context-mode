@@ -23,7 +23,7 @@ export const DEFAULT_SOURCE_EXTENSIONS = new Set([
   // Systems / OOP
   ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx",
   ".cs", ".csx",
-  ".rs", ".go", ".java", ".kt", ".kts", ".scala", ".swift", ".rb", ".php",
+  ".rs", ".go", ".java", ".kt", ".kts", ".scala", ".swift", ".rb", ".php", ".luau", ".lua",
   // Web UI & Stylesheets
   ".html", ".htm", ".css", ".scss", ".sass", ".less", ".vue", ".svelte",
   // Shell & SQL
@@ -246,7 +246,7 @@ const KNOWN_TEXT_EXTENSIONS = new Set([
   ".py", ".pyw",
   ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh",
   ".rs", ".go", ".java", ".kt", ".kts", ".scala",
-  ".rb", ".php", ".sh", ".bash", ".ps1", ".psm1", ".psd1",
+  ".rb", ".php", ".luau", ".lua", ".sh", ".bash", ".ps1", ".psm1", ".psd1",
   ".bat", ".cmd",
   // Web & Config
   ".html", ".htm", ".xhtml", ".css", ".scss", ".sass", ".less",

@@ -32,6 +32,13 @@ test("markdown helpers - formatBytes, inferFenceLang, escapeMdCell", () => {
 
   assert.equal(inferFenceLang("src/app.ts"), "typescript");
   assert.equal(inferFenceLang("SCRIPT.PY"), "python");
+  assert.equal(inferFenceLang("src/Service.luau"), "luau");
+  assert.equal(inferFenceLang("init.lua"), "lua");
+  assert.equal(inferFenceLang("lib/core.rb"), "ruby");
+  assert.equal(inferFenceLang("index.php"), "php");
+  assert.equal(inferFenceLang("App.swift"), "swift");
+  assert.equal(inferFenceLang("Main.kt"), "kotlin");
+  assert.equal(inferFenceLang("Core.scala"), "scala");
   assert.equal(inferFenceLang("no_extension"), "text");
   assert.equal(inferFenceLang(null), "text");
 
