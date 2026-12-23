@@ -275,7 +275,8 @@ test("PreToolUse hook - denies un-paged .md and .cs files with quoted Path and r
     const stats = store.getStats(testConv);
     assert.ok(stats.calls >= 2, `Expected at least 2 calls, got ${stats.calls}`);
     assert.ok(stats.keptOutBytes > 20000, `Expected >20KB kept out, got ${stats.keptOutBytes}`);
-    assert.equal(stats.savingsPercent, 100);
+    assert.ok(stats.totalReturnedBytes > 0, `Expected interception guidance bytes recorded, got ${stats.totalReturnedBytes}`);
+    assert.ok(stats.savingsPercent > 90 && stats.savingsPercent < 100, `Expected net savings % < 100, got ${stats.savingsPercent}`);
   } finally {
     fs.unlinkSync(tmpMd);
     fs.unlinkSync(tmpCs);
@@ -615,12 +616,14 @@ test("PreToolUse hook - applies to subagents and primary agents alike and shares
     assert.equal(resSubagent.decision, "deny");
     assert.ok(resSubagent.reason.includes("context-mode protection"));
 
-    // 4. Verify both interceptions are recorded under the shared conversation ID
+    // 4. Verify both interceptions are recorded under the shared conversation ID,
+    // with the repeated blocked read of the same file deduplicated in net savings.
     const stats = store.getStats(primaryConvId);
     assert.equal(stats.calls, 2);
-    assert.equal(stats.totalRawBytes, 70000); // 35k + 35k
-    assert.equal(stats.keptOutBytes, 70000);
-    assert.equal(stats.savingsPercent, 100);
+    assert.equal(stats.totalRawBytes, 35000);
+    assert.equal(stats.totalReturnedBytes, Buffer.byteLength(resPrimary.reason, "utf8") + Buffer.byteLength(resSubagent.reason, "utf8"));
+    assert.equal(stats.keptOutBytes, Math.max(0, 35000 - stats.totalReturnedBytes));
+    assert.ok(stats.savingsPercent > 90 && stats.savingsPercent < 100);
 
     // 5. Verify the resume state includes the subagent's role
     const resume = store.getResumeState(primaryConvId, 10);

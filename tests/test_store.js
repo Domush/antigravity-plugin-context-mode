@@ -311,6 +311,78 @@ test("ContextModeStore - accurate context saved calculations without double-coun
   }
 });
 
+test("ContextModeStore - net savings excludes indexed corpus, dedupes blocked reads, and subtracts search/guidance overhead", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-test-net-"));
+  const dbPath = path.join(tmpDir, "test.db");
+  const store = new ContextModeStore({ dbPath });
+
+  try {
+    const convId = "test-conv-net";
+
+    // Indexed file from directory scan (must NOT count as savings)
+    store.indexContent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "file",
+      path: "src/huge.js",
+      content: "X".repeat(25000)
+    });
+
+    // Blocked read retried twice on the same file: baseline counted ONCE (40,000),
+    // guidance returned bytes counted on BOTH rows (legacy body fallback + explicit returnedBytes).
+    store.recordEvent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "interception",
+      tool: "read_file",
+      path: "src/big.js",
+      bytes: 40000,
+      sandboxBytes: 40000,
+      body: "A".repeat(200),
+      returnedBytes: 0
+    });
+    store.recordEvent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "interception",
+      tool: "read_file",
+      path: "src/big.js",
+      bytes: 40000,
+      sandboxBytes: 40000,
+      body: "B".repeat(300),
+      returnedBytes: 300
+    });
+
+    // Search overhead (bytes == returnedBytes, sandboxBytes == 0): must subtract from keptOutBytes!
+    store.recordEvent({
+      sessionId: convId,
+      worktree: tmpDir,
+      agent: "antigravity",
+      kind: "search",
+      tool: "ctx_search",
+      path: "src/big.js",
+      bytes: 1500,
+      sandboxBytes: 0,
+      returnedBytes: 1500
+    });
+
+    const stats = store.getStats(convId, { worktree: tmpDir });
+    assert.equal(stats.totalRawBytes, 40000);
+    assert.equal(stats.totalReturnedBytes, 200 + 300 + 1500);
+    assert.equal(stats.keptOutBytes, 38000);
+    assert.equal(stats.savingsPercent, 95.0);
+    assert.equal(stats.tokensKeptOut, 9500);
+    assert.equal(stats.indexedBytes, 25000);
+    assert.equal(stats.sourcesCount, 1);
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("ContextModeStore - max auto-index bytes cascade and resolveFileSourceId", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-test-autoindex-"));
   const dbPath = path.join(tmpDir, "test.db");

@@ -2,6 +2,11 @@
 
 All notable changes to `antigravity-plugin-context-mode` will be documented in this file.
 
+## [2.2.2] - 2026-12-23
+
+### Improved
+- **Accurate Net Savings Accounting**: Updated `ctx_stats` to report true net payload savings while preserving full backwards compatibility. Indexed files from directory scans are now reported separately as `Indexed Corpus` instead of inflating savings, repeated blocked reads of the same file in a session are counted once, and returned search snippets, truncation notices, and interception guidance are all properly subtracted from saved bytes.
+
 ## [2.2.1] - 2026-12-23
 
 ### Added

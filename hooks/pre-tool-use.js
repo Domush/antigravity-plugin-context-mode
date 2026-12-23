@@ -366,7 +366,7 @@ async function recordInterception({ sessionId, agent, cwd, toolName, path: targe
         bytes: size || 0,
         body: reason,
         sandboxBytes: size || 0,
-        returnedBytes: 0
+        returnedBytes: Buffer.byteLength(reason || "", "utf8")
       });
     });
   } catch {
