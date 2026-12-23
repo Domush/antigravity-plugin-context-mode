@@ -112,3 +112,53 @@ test("Tools suite - ctx_execute, ctx_search (JIT indexing), ctx_stats", async ()
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("Tools suite - ctx_stats scope auto/session/all and reset behavior", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-tools-scope-"));
+  const dbPath = path.join(tmpDir, "scope.db");
+  const store = new ContextModeStore({ dbPath });
+
+  let activeSession = "session-alpha";
+  const tools = createTools({
+    store,
+    getCwd: () => tmpDir,
+    getSessionId: () => activeSession
+  });
+
+  try {
+    await tools.ctx_execute({
+      language: "javascript",
+      code: "console.log('ALPHA_STATS_RUN');",
+      intent: "Seed session alpha"
+    });
+
+    const alphaStats = await tools.ctx_stats();
+    assert.equal(alphaStats.stats.statsScope, "session");
+    assert.ok(alphaStats.stats.calls >= 1);
+
+    // Switch to a brand new empty session
+    activeSession = "session-beta";
+
+    const autoStats = await tools.ctx_stats();
+    assert.equal(autoStats.stats.statsScope, "all-time");
+    assert.equal(autoStats.stats.statsScopeDetail, "all-time (no activity in this session yet)");
+    assert.ok(autoStats.stats.calls >= 1);
+    assert.ok(autoStats.report.includes("Stats Scope:           all-time (no activity in this session yet)"));
+
+    const sessionOnly = await tools.ctx_stats({ scope: "session" });
+    assert.equal(sessionOnly.stats.statsScope, "session");
+    assert.equal(sessionOnly.stats.calls, 0);
+
+    const allOnly = await tools.ctx_stats({ scope: "all" });
+    assert.equal(allOnly.stats.statsScope, "all-time");
+    assert.ok(allOnly.stats.calls >= 1);
+
+    // reset: true stays on the reset session even in auto mode
+    const afterReset = await tools.ctx_stats({ reset: true });
+    assert.equal(afterReset.stats.statsScope, "session");
+    assert.equal(afterReset.stats.calls, 0);
+  } finally {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

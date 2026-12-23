@@ -7,10 +7,11 @@ import { ContextModeStore } from "./lib/store.js";
 import { createTools } from "./lib/tools.js";
 import { formatToolResultMarkdown } from "./lib/format.js";
 import { loadPackageVersion, runCli } from "./lib/cli.js";
-import { fileUriToPath } from "./lib/platform.js";
+import { fileUriToPath, isSamePath } from "./lib/platform.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgVersion = loadPackageVersion(__dirname);
+const ROOTS_REQUEST_TIMEOUT_MS = 1500;
 
 const cliResult = runCli({ rootDir: __dirname });
 if (cliResult.handled) {
@@ -19,6 +20,10 @@ if (cliResult.handled) {
 
 const store = new ContextModeStore();
 let currentCwd = process.cwd();
+let hasHostWorkspace = false;
+let clientSupportsRoots = false;
+let rootsRequestCounter = 0;
+let pendingRootsRequest = null;
 const EPHEMERAL_SESSION_ID = `mcp:${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
 
 function resolveEnvSessionId() {
@@ -37,7 +42,9 @@ const tools = createTools({
   store,
   getCwd: () => currentCwd,
   getSessionId: () => resolveEnvSessionId() || currentSessionId || EPHEMERAL_SESSION_ID,
-  hasHostSessionId: () => Boolean(resolveEnvSessionId() || currentSessionId)
+  hasHostSessionId: () => Boolean(resolveEnvSessionId() || currentSessionId),
+  hasHostWorkspace: () => hasHostWorkspace,
+  isPluginRootWorkspace: () => !hasHostWorkspace && isSamePath(currentCwd, __dirname)
 });
 
 const TOOL_DEFINITIONS = [
@@ -131,7 +138,13 @@ const TOOL_DEFINITIONS = [
     inputSchema: {
       type: "object",
       properties: {
-        reset: { type: "boolean", description: "Reset session statistics" }
+        reset: { type: "boolean", description: "Reset session statistics" },
+        scope: {
+          type: "string",
+          enum: ["auto", "session", "all"],
+          description:
+            "Statistics scope. 'auto' (default) uses this session, or all-time totals when this session has no activity yet."
+        }
       }
     }
   },
@@ -187,6 +200,63 @@ function isPlainObject(value) {
   return proto === Object.prototype || proto === null;
 }
 
+function normalizeHostWorkspace(rawPath) {
+  if (typeof rawPath !== "string" || rawPath.trim().length === 0) return null;
+  const converted = fileUriToPath(rawPath.trim());
+  if (!converted || !path.isAbsolute(converted)) return null;
+  return path.resolve(converted);
+}
+
+function settlePendingRoots(requestId, rootsResult) {
+  if (!pendingRootsRequest || pendingRootsRequest.id !== requestId) {
+    return false;
+  }
+  const pending = pendingRootsRequest;
+  pendingRootsRequest = null;
+  clearTimeout(pending.timer);
+
+  if (Array.isArray(rootsResult?.roots)) {
+    for (const root of rootsResult.roots) {
+      const candidate = normalizeHostWorkspace(root?.uri);
+      if (candidate) {
+        currentCwd = candidate;
+        hasHostWorkspace = true;
+        break;
+      }
+    }
+  }
+  pending.resolve();
+  return true;
+}
+
+function requestClientRoots() {
+  if (!clientSupportsRoots) return null;
+  if (pendingRootsRequest) return pendingRootsRequest.promise;
+
+  rootsRequestCounter += 1;
+  const id = `ctx-roots-${rootsRequestCounter}`;
+  let resolveFn;
+  const promise = new Promise((resolve) => {
+    resolveFn = resolve;
+  });
+  const timer = setTimeout(() => {
+    if (pendingRootsRequest && pendingRootsRequest.id === id) {
+      pendingRootsRequest = null;
+      resolveFn();
+    }
+  }, ROOTS_REQUEST_TIMEOUT_MS);
+  if (typeof timer.unref === "function") timer.unref();
+
+  pendingRootsRequest = { id, promise, timer, resolve: resolveFn };
+  sendJsonRpc({
+    jsonrpc: "2.0",
+    id,
+    method: "roots/list",
+    params: {}
+  });
+  return promise;
+}
+
 const rl = readline.createInterface({
   input: process.stdin,
   output: process.stdout,
@@ -213,8 +283,19 @@ rl.on("line", async (line) => {
 
     const { id, method, params } = msg;
 
+    // Handle responses to server-initiated JSON-RPC requests (e.g. roots/list)
+    if (method === undefined && id !== undefined && id !== null && (Object.hasOwn(msg, "result") || Object.hasOwn(msg, "error"))) {
+      settlePendingRoots(id, Object.hasOwn(msg, "result") ? msg.result : null);
+      return;
+    }
+
     // Notifications carry no id and require no JSON-RPC response
     if (id === undefined || id === null) {
+      if (method === "notifications/initialized" && !hasHostWorkspace && clientSupportsRoots) {
+        requestClientRoots();
+      } else if (method === "notifications/roots/list_changed" && clientSupportsRoots) {
+        requestClientRoots();
+      }
       return;
     }
 
@@ -246,16 +327,28 @@ rl.on("line", async (line) => {
             break;
           }
           if (params?.rootPath !== undefined) {
-            currentCwd = params.rootPath;
+            const candidate = normalizeHostWorkspace(params.rootPath) || params.rootPath;
+            currentCwd = candidate;
+            hasHostWorkspace = Boolean(normalizeHostWorkspace(params.rootPath));
           } else if (typeof params?.rootUri === "string" && params.rootUri.trim().length > 0) {
-            currentCwd = fileUriToPath(params.rootUri);
+            const converted = fileUriToPath(params.rootUri);
+            const candidate = normalizeHostWorkspace(converted);
+            if (candidate) {
+              currentCwd = candidate;
+              hasHostWorkspace = true;
+            }
           } else if (
             Array.isArray(params?.workspaceFolders) &&
             typeof params.workspaceFolders[0]?.uri === "string" &&
             params.workspaceFolders[0].uri.trim().length > 0
           ) {
-            currentCwd = fileUriToPath(params.workspaceFolders[0].uri);
+            const candidate = normalizeHostWorkspace(params.workspaceFolders[0].uri);
+            if (candidate) {
+              currentCwd = candidate;
+              hasHostWorkspace = true;
+            }
           }
+          clientSupportsRoots = Boolean(params?.capabilities?.roots);
           if (params?.sessionId !== undefined) {
             currentSessionId = params.sessionId.trim();
           }
@@ -318,6 +411,10 @@ rl.on("line", async (line) => {
           ].find((candidate) => typeof candidate === "string" && candidate.trim().length > 0);
           if (callSessionId) {
             currentSessionId = callSessionId.trim();
+          }
+
+          if (pendingRootsRequest) {
+            await pendingRootsRequest.promise;
           }
 
           try {

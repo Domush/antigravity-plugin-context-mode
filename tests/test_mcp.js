@@ -45,7 +45,9 @@ async function withMcpServer(fn) {
         waiter.reject(parseError);
         continue;
       }
-      const matchIdx = queuedResponses.findIndex((r) => r.id === waiter.id);
+      const matchIdx = waiter.method
+        ? queuedResponses.findIndex((r) => r.method === waiter.method)
+        : queuedResponses.findIndex((r) => r.id === waiter.id);
       if (matchIdx !== -1) {
         const [match] = queuedResponses.splice(matchIdx, 1);
         waiters.splice(i, 1);
@@ -100,8 +102,33 @@ async function withMcpServer(fn) {
     });
   }
 
+  function waitForRequest(method, timeoutMs = 5000) {
+    if (parseError) {
+      return Promise.reject(parseError);
+    }
+    const existingIdx = queuedResponses.findIndex((r) => r.method === method);
+    if (existingIdx !== -1) {
+      const [match] = queuedResponses.splice(existingIdx, 1);
+      return Promise.resolve(match);
+    }
+    return new Promise((resolve, reject) => {
+      const entry = { method, resolve, reject, timer: null };
+      entry.timer = setTimeout(() => {
+        const idx = waiters.indexOf(entry);
+        if (idx !== -1) waiters.splice(idx, 1);
+        const stderrText = stderrChunks.join("").trim();
+        reject(
+          new Error(
+            `Timed out waiting for request method ${method}${stderrText ? ` (stderr: ${stderrText})` : ""}`
+          )
+        );
+      }, timeoutMs);
+      waiters.push(entry);
+    });
+  }
+
   try {
-    await fn({ tmpDir, send, sendRaw, waitForResponse });
+    await fn({ tmpDir, send, sendRaw, waitForResponse, waitForRequest });
   } finally {
     while (waiters.length > 0) {
       const waiter = waiters.pop();
@@ -433,5 +460,146 @@ test("MCP Server - initialize accepts rootUri when rootPath is omitted", async (
     assert.equal(searchRes.result.isError, false);
     const md = searchRes.result.content[0].text;
     assert.ok(md.includes("- **Matches:** 1 of 1"), `Expected hit via rootUri cwd, got:\n${md}`);
+  });
+});
+
+test("MCP Server - negotiates workspace via standard roots/list and updates on roots/list_changed", async () => {
+  await withMcpServer(async ({ tmpDir, send, waitForResponse, waitForRequest }) => {
+    const firstDir = path.join(tmpDir, "root-one");
+    const secondDir = path.join(tmpDir, "root-two");
+    fs.mkdirSync(firstDir, { recursive: true });
+    fs.mkdirSync(secondDir, { recursive: true });
+    fs.writeFileSync(path.join(firstDir, "a.txt"), "ROOTS_LIST_FIRST_111\n", "utf8");
+    fs.writeFileSync(path.join(secondDir, "b.txt"), "ROOTS_LIST_SECOND_222\n", "utf8");
+
+    send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        capabilities: { roots: { listChanged: true } },
+        sessionId: "mcp-roots-list"
+      }
+    });
+    const initRes = await waitForResponse(1);
+    assert.equal(initRes.result.serverInfo.name, "context-mode");
+
+    send({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
+    const rootsReq1 = await waitForRequest("roots/list");
+    send({
+      jsonrpc: "2.0",
+      id: rootsReq1.id,
+      result: { roots: [{ uri: pathToFileURL(firstDir).href, name: "root-one" }] }
+    });
+
+    send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "ctx_search", arguments: { queries: ["ROOTS_LIST_FIRST_111"], path: "a.txt" } }
+    });
+    const search1 = await waitForResponse(2);
+    assert.equal(search1.result.isError, false);
+    assert.ok(search1.result.content[0].text.includes("- **Matches:** 1 of 1"));
+
+    // Simulate switching workspaces via roots/list_changed
+    send({ jsonrpc: "2.0", method: "notifications/roots/list_changed", params: {} });
+    const rootsReq2 = await waitForRequest("roots/list");
+    send({
+      jsonrpc: "2.0",
+      id: rootsReq2.id,
+      result: { roots: [{ uri: pathToFileURL(secondDir).href, name: "root-two" }] }
+    });
+
+    send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "ctx_search", arguments: { queries: ["ROOTS_LIST_SECOND_222"], path: "b.txt" } }
+    });
+    const search2 = await waitForResponse(3);
+    assert.equal(search2.result.isError, false);
+    assert.ok(search2.result.content[0].text.includes("- **Matches:** 1 of 1"));
+  });
+});
+
+test("MCP Server - guards against silently searching plugin install directory when host omits workspace", async () => {
+  await withMcpServer(async ({ tmpDir, send, waitForResponse }) => {
+    const externalFile = path.join(tmpDir, "project.log");
+    fs.writeFileSync(externalFile, "EXTERNAL_ABS_TOKEN_555\n", "utf8");
+
+    // Do not send rootPath, rootUri, workspaceFolders, or capabilities.roots
+    send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2024-11-05" }
+    });
+    await waitForResponse(1);
+
+    // ctx_doctor reports Workspace Warning
+    send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ctx_doctor", arguments: {} } });
+    const docRes = await waitForResponse(2);
+    assert.equal(docRes.result.isError, false);
+    assert.ok(docRes.result.content[0].text.includes("Workspace Warning:"));
+
+    // Pathless default search fails fast
+    send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "ctx_search", arguments: { queries: ["server"] } }
+    });
+    const pathlessRes = await waitForResponse(3);
+    assert.equal(pathlessRes.result.isError, true);
+    assert.ok(pathlessRes.result.content[0].text.includes("plugin install directory"));
+
+    // Relative path fails fast
+    send({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: { name: "ctx_search", arguments: { queries: ["server"], path: "server.js" } }
+    });
+    const relRes = await waitForResponse(4);
+    assert.equal(relRes.result.isError, true);
+    assert.ok(relRes.result.content[0].text.includes("explicit absolute path"));
+
+    // Explicit absolute path succeeds
+    send({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "ctx_search", arguments: { queries: ["EXTERNAL_ABS_TOKEN_555"], path: externalFile } }
+    });
+    const absRes = await waitForResponse(5);
+    assert.equal(absRes.result.isError, false);
+    assert.ok(absRes.result.content[0].text.includes("- **Matches:** 1 of 1"));
+
+    // Explicit scope: "all" succeeds without path
+    send({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: { name: "ctx_search", arguments: { queries: ["EXTERNAL_ABS_TOKEN_555"], scope: "all" } }
+    });
+    const allRes = await waitForResponse(6);
+    assert.equal(allRes.result.isError, false);
+    assert.ok(allRes.result.content[0].text.includes("- **Matches:** 1 of 1"));
+
+    // Explicit initialize rootPath equal to plugin dir is allowed (developing plugin repo itself)
+    send({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "initialize",
+      params: { protocolVersion: "2024-11-05", rootPath: path.resolve(".") }
+    });
+    await waitForResponse(7);
+
+    send({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "ctx_doctor", arguments: {} } });
+    const docExplicit = await waitForResponse(8);
+    assert.equal(docExplicit.result.isError, false);
+    assert.equal(docExplicit.result.content[0].text.includes("Workspace Warning:"), false);
   });
 });

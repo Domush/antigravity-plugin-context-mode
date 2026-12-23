@@ -2,6 +2,12 @@
 
 All notable changes to `antigravity-plugin-context-mode` will be documented in this file.
 
+## [2.2.1] - 2026-12-23
+
+### Added
+- **Standard Workspace Detection & Guard**: Added MCP `roots/list` workspace discovery (including live root updates) alongside a clear diagnostic warning when a host omits workspace information and starts inside the plugin install directory, ensuring project searches never accidentally target the plugin folder.
+- **Flexible Stats Scope**: `ctx_stats` now accepts an optional `scope` (`"auto"`, `"session"`, or `"all"`) and automatically displays clearly labeled all-time totals when a new session has no activity yet.
+
 ## [2.2.0] - 2026-12-23
 
 ### Added
