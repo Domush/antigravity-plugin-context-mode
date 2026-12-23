@@ -321,6 +321,100 @@ return Service
   assert.ok(!first.text.includes("Service:decrement"));
 });
 
+test("Chunker - Luau nested if expressions, single-line statements, typed locals, and block comments", () => {
+  const filler = Array.from({ length: 250 }, (_, i) => `\tlocal v${i} = ${i}`).join("\n");
+  const code = [
+    "function first(a: boolean, b: boolean, c: boolean)",
+    "\tlocal nested = if a then if b then 1 else 2 else 3",
+    "\tlocal chained = if a then 1 else if b then 2 else if c then 3 else 4",
+    "\tlocal cmp = a <",
+    "\t\tif b then 1 else 2",
+    "\tif a then foo() else if b then bar() end end",
+    "\tif a then foo() end; if b then",
+    "\t\tlocal inner = function()",
+    "\t\t\treturn 1",
+    "\t\tend",
+    "\t\tprint(inner())",
+    "\tend",
+    "\trepeat if a then break end until b",
+    "\tlocal fnExpr = if a then function() return 1 end else function() return 2 end",
+    filler,
+    "\treturn nested + chained + cmp + fnExpr()",
+    "end",
+    "",
+    "function outer(cond: boolean) if cond then",
+    "\t\treturn 1",
+    "\tend",
+    "\tlocal innerAfterIf = function()",
+    "\t\treturn 2",
+    "\tend",
+    filler,
+    "\treturn innerAfterIf()",
+    "end",
+    "",
+    "--[[",
+    "  Block doc comment for typedFn.",
+    "]]",
+    "local typedFn: (number) -> number = function(x)",
+    filler,
+    "\treturn x * 2",
+    "end",
+    "",
+    "--[=[",
+    "  Level-1 block doc comment.",
+    "]=]",
+    "-- Trailing line comment.",
+    "export type function MakePair(t)",
+    filler,
+    "\treturn t",
+    "end",
+    "",
+    "local notAComment = [[",
+    "  Long string literal, not a doc comment.",
+    "]]",
+    "function afterLongStr()",
+    filler,
+    "\treturn notAComment",
+    "end",
+    "",
+    "function withFieldKeywords(t)",
+    "\tlocal a = t.end",
+    "\tlocal b = t.function",
+    "\tlocal s = [[hello]]..[[world]]",
+    filler,
+    "\treturn a, b, s",
+    "end",
+    "",
+    "function tail()",
+    "\treturn 0",
+    "end"
+  ].join("\n");
+
+  const chunks = chunkContent(code, { path: "Complex.luau" });
+  assert.equal(chunks.map((c) => c.text).join("\n"), code);
+  assert.ok(chunks.every((c) => c.kind === "luau_block"));
+
+  const byDecl = (label) => chunks.find((c) => c.context === label);
+  const first = byDecl("function first");
+  const outer = byDecl("function outer");
+  const typed = byDecl("function typedFn");
+  const typeFn = byDecl("type function MakePair");
+  const afterLongStr = chunks.find((c) => c.context.includes("function afterLongStr"));
+  const fieldKw = byDecl("function withFieldKeywords");
+  const tail = byDecl("function tail");
+
+  assert.ok(first, "first function should be its own chunk without leaking inner functions");
+  assert.ok(outer, "outer function should keep innerAfterIf inside it");
+  assert.ok(typed, "typed local function assignment should be recognized");
+  assert.ok(typed.text.startsWith("--[["), "block doc comment should stay attached to typedFn");
+  assert.ok(typeFn, "export type function should be recognized");
+  assert.ok(typeFn.text.startsWith("--[=["), "level-1 block comment and line comment should stay attached");
+  assert.ok(afterLongStr, "function after long string should be recognized");
+  assert.ok(!afterLongStr.text.startsWith("]]"), "non-comment long string should not be carried as doc comment");
+  assert.ok(fieldKw, "field names matching keywords (t.end, t.function) should not break block depth");
+  assert.ok(tail, "trailing top-level function should split cleanly");
+});
+
 test("Chunker - Shell and PowerShell functions", () => {
   const bashScript = `
 #!/bin/bash
