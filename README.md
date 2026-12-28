@@ -62,7 +62,7 @@ When an AI coding agent executes tools, standard workflows dump everything direc
 │ 2. Pre-Tool Lifecycle Hook Intercepts Unbounded Dumps  │
 │    • Files under 8 KB pass through normally            │
 │    • Un-paged dumps over 8 KB are safely intercepted   │
-│    • Images, docs, and chat attachments are exempted   │
+│    • Images, docs, plugins, skills & uploads exempt    │
 └───────────────────────────┬────────────────────────────┘
                             │
                             ▼
@@ -164,6 +164,7 @@ Supported settings and environment overrides:
 | `skipDotDirectories` | `CONTEXT_MODE_SKIP_DOT_DIRECTORIES` | Skip dot-prefixed entries during scans unless explicitly targeted | `true` |
 | `respectGitignore` | `CONTEXT_MODE_RESPECT_GITIGNORE` | Skip files and directories matched by `.gitignore` during scans unless explicitly targeted | `true` |
 | `ignoredDirs` | — | Directory names skipped during broad scans unless explicitly targeted (e.g. `node_modules`, `dist`, `logs`, `tmp`, `vendor`) | Built-in ignore list |
+| `exemptPaths` | `CONTEXT_MODE_EXEMPT_PATHS` | Additional custom directories and path prefixes exempt from read-cutoff protection (built-in uploads, plugins & skills paths are always exempt and cannot be limited; project config appends custom paths) | `[]` (built-ins always active) |
 | `maxDatabaseSizeMB` | `CONTEXT_MODE_MAX_DATABASE_SIZE_MB` | Maximum local SQLite database size in MB (`0` disables) | `500` |
 | `maxIndexedFileAgeDays` | `CONTEXT_MODE_MAX_INDEXED_FILE_AGE_DAYS` | Retention in days for unused indexed file entries | `30` |
 | `maxCommandOutputAgeDays` | `CONTEXT_MODE_MAX_COMMAND_OUTPUT_AGE_DAYS` | Retention in days for command and web outputs | `60` |

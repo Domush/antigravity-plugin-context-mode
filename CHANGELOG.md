@@ -2,6 +2,14 @@
 
 All notable changes to `antigravity-plugin-context-mode` will be documented in this file.
 
+## [2.3.0] - 2026-12-27
+
+### Added
+- **Custom Exempt Paths & Protected Built-Ins**: User uploads, plugin directories, and skill folders are always exempt from read-cutoff limits and cannot be disabled or removed. Add extra custom directory or prefix exemptions via global configuration, additive per-project settings, environment variables, or the dashboard's unified **Ext | Path** control with instant validation and concise live status reporting across sessions, stats, and diagnostics.
+
+### Improved
+- **Full Category Extension Tooltips**: Dashboard file-category pills now display every included extension on hover and stay completely synchronized with the built-in category catalog.
+
 ## [2.2.2] - 2026-12-23
 
 ### Improved

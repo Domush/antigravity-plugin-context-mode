@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { computeDefaultAutoIndexBytes, loadConfig } from "../lib/config.js";
+import { DEFAULT_EXEMPT_PATHS, expandHomePrefix, matchesExemptPath } from "../lib/exempt-paths.js";
 import { fileUriToPath, isExecutedAsMain } from "../lib/platform.js";
 
 export const DEFAULT_MAX_READ_BYTES = 8192; // 8 KB default cutoff
@@ -173,13 +174,25 @@ export async function getExemptExtensions(sessionId = null, existingStore = null
 /**
  * @param {string|null} [sessionId=null]
  * @param {object|null} [existingStore=null]
- * @returns {Promise<string>}
+ * @param {string} [cwd=process.cwd()]
+ * @returns {Promise<string[]>}
  */
-export async function getActiveExemptSummary(sessionId = null, existingStore = null) {
+export async function getExemptPaths(sessionId = null, existingStore = null, cwd = process.cwd()) {
+  if (existingStore) {
+    return existingStore.getExemptPaths(sessionId, { cwd });
+  }
+  const { ContextModeStore } = await loadStoreModule();
+  let store = null;
   try {
-    return await withStore(existingStore, (store) => store.getExemptSummary(sessionId));
-  } catch {
-    return "prompt attachments in .user_uploaded/";
+    store = new ContextModeStore();
+  } catch (err) {
+    process.stderr.write(`[context-mode pre-tool-use] Store unavailable while loading exempt paths: ${err.message}\n`);
+    return loadConfig({ cwd, env: process.env, createGlobalIfMissing: false }).exemptPaths ?? [...DEFAULT_EXEMPT_PATHS];
+  }
+  try {
+    return store.getExemptPaths(sessionId, { cwd });
+  } finally {
+    store.close();
   }
 }
 
@@ -268,15 +281,6 @@ const BINARY_EXTENSIONS = new Set([
   // 3D & Models
   ".blend", ".fbx", ".obj", ".gltf", ".glb", ".wasm"
 ]);
-
-function isUserAttachedFile(filePath, absPath) {
-  const normalized = (absPath || filePath || "").replace(/\\/g, "/");
-  return (
-    normalized.includes("/.user_uploaded/") ||
-    normalized.includes("/user_uploaded/") ||
-    normalized.includes("/.system_generated/uploads/")
-  );
-}
 
 function isBinaryFile(absPath, ext) {
   const lowerExt = (ext || "").toLowerCase();
@@ -516,12 +520,8 @@ export function tryFastPathAllow(payload, env = process.env) {
     return true;
   }
 
-  const absPath = path.isAbsolute(filePath) ? filePath : path.resolve(cwd, filePath);
-
-  // User prompt attachments always bypass cutoff
-  if (isUserAttachedFile(rawFilePath, absPath)) {
-    return true;
-  }
+  const expandedFilePath = expandHomePrefix(filePath, { env });
+  const absPath = path.isAbsolute(expandedFilePath) ? expandedFilePath : path.resolve(cwd, expandedFilePath);
 
   let stat;
   try {
@@ -565,8 +565,16 @@ export function tryFastPathAllow(payload, env = process.env) {
     return true;
   }
 
-  // If the SQLite DB does not exist yet, there cannot be any DB cutoff overrides
+  // Built-in default exempt paths (uploads, plugins & skills) are unconditionally always exempt
+  if (matchesExemptPath(absPath, DEFAULT_EXEMPT_PATHS, { env, cwd })) {
+    return true;
+  }
+
+  // If the SQLite DB does not exist yet, there cannot be any DB cutoff or custom exempt-path overrides
   if (!fs.existsSync(resolveDbPath(env))) {
+    if (matchesExemptPath(absPath, cfg.exemptPaths, { env, cwd })) {
+      return true;
+    }
     const fallbackCutoff = cfg.maxReadBytes ?? DEFAULT_MAX_READ_BYTES;
     if (fallbackCutoff === 0 || stat.size <= fallbackCutoff) {
       return true;
@@ -602,6 +610,7 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
     const maxReadBytes = await getMaxReadBytes(sessionId, activeStore, cwd);
     const maxLineRange = getMaxLineRange(maxReadBytes, cwd);
     const exemptExtensions = await getExemptExtensions(sessionId, activeStore);
+    const exemptPaths = await getExemptPaths(sessionId, activeStore, cwd);
 
     for (const seg of splitShellSegments(cleanCmd)) {
       if (isSafeCommandSegment(seg)) {
@@ -631,7 +640,9 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
             if (ext && exemptExtensions.includes(ext)) {
               continue;
             }
-          } catch {}
+          } catch (err) {
+            process.stderr.write(`[context-mode pre-tool-use] Failed to parse URL for exemption check: ${err.message}\n`);
+          }
         }
 
         return {
@@ -670,12 +681,16 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
 
         if (rawTarget) {
           const cleanTarget = cleanFilePath(rawTarget);
-          const absPath = path.isAbsolute(cleanTarget) ? cleanTarget : path.resolve(cwd, cleanTarget);
+          const expandedTarget = expandHomePrefix(cleanTarget);
+          const absPath = path.isAbsolute(expandedTarget) ? expandedTarget : path.resolve(cwd, expandedTarget);
 
           try {
             if (fs.existsSync(absPath)) {
               const ext = path.extname(absPath).toLowerCase();
-              // Dynamic exemption check from SQLite/Dashboard configuration
+              // Dynamic exemption checks from SQLite/Dashboard/config
+              if (matchesExemptPath(absPath, exemptPaths, { cwd })) {
+                continue;
+              }
               if (ext && exemptExtensions.includes(ext)) {
                 continue;
               }
@@ -704,7 +719,9 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
                       mtime: Math.round(stat.mtimeMs)
                     });
                     isAutoIndexed = true;
-                  } catch {}
+                  } catch (err) {
+                    process.stderr.write(`[context-mode pre-tool-use] Failed to auto-index '${targetPath}': ${err.message}\n`);
+                  }
                 }
 
                 let reason = "";
@@ -732,7 +749,9 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
               // File is small and within cutoff
               continue;
             }
-          } catch {}
+          } catch (err) {
+            process.stderr.write(`[context-mode pre-tool-use] Failed to inspect '${absPath}': ${err.message}\n`);
+          }
 
           // If file doesn't exist on disk or path cannot be resolved, block unpaged dump defensively
           return {
@@ -752,7 +771,9 @@ export async function inspectCommand({ commandLine, cwd, sessionId, store = null
     if (ownsStore && activeStore) {
       try {
         activeStore.close();
-      } catch {}
+      } catch (err) {
+        process.stderr.write(`[context-mode pre-tool-use] Failed to close inspection store: ${err.message}\n`);
+      }
     }
   }
 }
@@ -809,17 +830,19 @@ async function main() {
       const maxReadBytes = await getMaxReadBytes(sessionId, store, cwd);
 
       if (filePath) {
-        const absPath = path.isAbsolute(filePath) ? filePath : path.resolve(cwd, filePath);
+        const expandedFilePath = expandHomePrefix(filePath);
+        const absPath = path.isAbsolute(expandedFilePath) ? expandedFilePath : path.resolve(cwd, expandedFilePath);
         try {
           if (fs.existsSync(absPath)) {
             const ext = path.extname(absPath).toLowerCase();
-            const isUserAttachment = isUserAttachedFile(rawFilePath, absPath);
+            const exemptPaths = await getExemptPaths(sessionId, store, cwd);
+            const isExemptPath = matchesExemptPath(absPath, exemptPaths, { cwd });
             const exemptExtensions = await getExemptExtensions(sessionId, store);
             const isExemptExt = exemptExtensions.includes(ext);
             const isBinary = isBinaryFile(absPath, ext);
 
-            // Prompt attachments (drag-and-drop / user-uploaded), exempt extensions, or binary files bypass cutoff
-            if (isUserAttachment || isExemptExt || isBinary) {
+            // Configured exempt paths, exempt extensions, or binary files bypass cutoff
+            if (isExemptPath || isExemptExt || isBinary) {
               process.stdout.write(JSON.stringify({ decision: "allow" }) + "\n");
               return;
             }
@@ -856,7 +879,9 @@ async function main() {
                     mtime: Math.round(stat.mtimeMs)
                   });
                   isAutoIndexed = true;
-                } catch {}
+                } catch (err) {
+                  process.stderr.write(`[context-mode pre-tool-use] Failed to auto-index '${targetPath}': ${err.message}\n`);
+                }
               }
 
               let reason = "";
@@ -940,7 +965,9 @@ async function main() {
     if (store) {
       try {
         store.close();
-      } catch {}
+      } catch (err) {
+        process.stderr.write(`[context-mode pre-tool-use] Failed to close store: ${err.message}\n`);
+      }
     }
   }
 }

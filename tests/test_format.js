@@ -352,15 +352,35 @@ test("formatToolResultMarkdown - ctx_stats, ctx_doctor, ctx_purge, and unknown f
       maxAutoIndexFormatted: "2.00 MB (2,097,152 bytes)",
       exemptCategories: ["images", "archives"],
       exemptExtensions: [".png", ".pdf", ".zip"],
-      customExemptExtensions: [".bak"]
+      customExemptExtensions: [".bak"],
+      customExemptPaths: [],
+      exemptPaths: ["/.user_uploaded/", "~/.gemini/config/plugins/"]
     },
     report: "summary report line"
   });
   assert.ok(statsMd.startsWith("## ctx_stats\n\n- **Total Operations:** 5"));
   assert.ok(statsMd.includes("- **Exempt Categories:** images, archives"));
   assert.ok(statsMd.includes("- **Exempt Extensions:** 3 extensions"));
+  assert.ok(statsMd.includes("- **Exempt Paths:** Built-in (uploads, plugins & skills)"));
   assert.ok(statsMd.includes("- **Custom Exemptions:** .bak"));
   assert.ok(statsMd.includes("### Report\n\n```text\nsummary report line\n```"));
+
+  const statsCustomMd = formatToolResultMarkdown("ctx_stats", {
+    stats: {
+      calls: 1,
+      totalRawBytes: 1024,
+      totalReturnedBytes: 512,
+      tokensKeptOut: 128,
+      keptOutBytes: 512,
+      savingsPercent: 50,
+      exemptCategories: ["images"],
+      exemptExtensions: [".png"],
+      customExemptPaths: ["docs/specs/", "~/notes/"],
+      exemptPaths: ["/.user_uploaded/", "docs/specs/", "~/notes/"]
+    },
+    report: "custom report"
+  });
+  assert.ok(statsCustomMd.includes("- **Exempt Paths:** Built-in + docs/specs/, ~/notes/"));
 
   const doctorMd = formatToolResultMarkdown("ctx_doctor", {
     doctor: {
@@ -373,14 +393,30 @@ test("formatToolResultMarkdown - ctx_stats, ctx_doctor, ctx_purge, and unknown f
       sqliteVersion: "3.46.0",
       activeCutoffBytes: 8192,
       exemptCategories: ["images"],
-      exemptExtensionsCount: 25
+      exemptExtensionsCount: 25,
+      customExemptPaths: [],
+      exemptPaths: ["/.user_uploaded/", "/.agents/skills/"],
+      exemptPathsCount: 2
     },
     runtimes: { node: "v22.0.0", platform: "win32", arch: "x64" }
   });
   assert.ok(doctorMd.includes("- **Status:** HEALTHY (allOk: true)"));
   assert.ok(doctorMd.includes("- **Database Path:** `/tmp/test.db`"));
   assert.ok(doctorMd.includes("- **Database Size:** 4.0 KB (4096 bytes)"));
+  assert.ok(doctorMd.includes("- **Exempt Paths Count:** 2"));
+  assert.ok(doctorMd.includes("- **Exempt Paths:** Built-in (uploads, plugins & skills)"));
   assert.ok(doctorMd.includes("- **Node:** v22.0.0"));
+
+  const doctorCustomMd = formatToolResultMarkdown("ctx_doctor", {
+    doctor: {
+      status: "HEALTHY",
+      allOk: true,
+      customExemptPaths: ["docs/specs/"],
+      exemptPaths: ["/.user_uploaded/", "docs/specs/"],
+      exemptPathsCount: 2
+    }
+  });
+  assert.ok(doctorCustomMd.includes("- **Exempt Paths:** Built-in + docs/specs/"));
 
   const doctorErrMd = formatToolResultMarkdown("ctx_doctor", {
     doctor: { status: "UNHEALTHY", allOk: false, error: "sqlite missing" }

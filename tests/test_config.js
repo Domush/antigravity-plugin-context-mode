@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { DEFAULT_CONFIG, loadConfig, computeDefaultAutoIndexBytes, computeDefaultScanBytes, computePreviewLimitBytes } from "../lib/config.js";
+import { DEFAULT_CONFIG, DEFAULT_EXEMPT_PATHS, loadConfig, computeDefaultAutoIndexBytes, computeDefaultScanBytes, computePreviewLimitBytes } from "../lib/config.js";
 import { resolveSharedSessionId } from "../hooks/pre-tool-use.js";
 
 test("Config loader - layered precedence (defaults < global JSON < .agents/context-mode.json < env vars)", () => {
@@ -111,5 +111,88 @@ test("Session resolution - never falls back to global 'default' across projects"
     if (prevRoot !== undefined) process.env.ANTIGRAVITY_ROOT_CONVERSATION_ID = prevRoot;
     if (prevParent !== undefined) process.env.ANTIGRAVITY_PARENT_CONVERSATION_ID = prevParent;
     if (prevConv !== undefined) process.env.ANTIGRAVITY_CONVERSATION_ID = prevConv;
+  }
+});
+
+test("Config loader - exemptPaths defaults, global replace, project additive merge, env override, and validation", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-config-exempt-"));
+  const dbPath = path.join(tmpRoot, "store", "context.db");
+  const projDir = path.join(tmpRoot, "my-repo");
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  fs.mkdirSync(path.join(projDir, ".agents"), { recursive: true });
+
+  const globalJsonPath = path.join(tmpRoot, "store", "context-mode.json");
+  const projectJsonPath = path.join(projDir, ".agents", "context-mode.json");
+
+  try {
+    // 1. DEFAULT_CONFIG.exemptPaths matches DEFAULT_EXEMPT_PATHS
+    assert.deepEqual(DEFAULT_CONFIG.exemptPaths, [...DEFAULT_EXEMPT_PATHS]);
+    assert.equal(DEFAULT_CONFIG.exemptPaths.length, 8);
+
+    const cfgDefault = loadConfig({ cwd: projDir, dbPath, env: {} });
+    assert.deepEqual(cfgDefault.exemptPaths, [...DEFAULT_EXEMPT_PATHS]);
+
+    // 2. Global JSON replaces custom paths while always preserving all 8 DEFAULT_EXEMPT_PATHS
+    fs.writeFileSync(
+      globalJsonPath,
+      JSON.stringify({
+        exemptPaths: ["~/.gemini/config/plugins/", "docs/global-allow/"]
+      })
+    );
+    const cfgGlobal = loadConfig({ cwd: projDir, dbPath, env: {} });
+    assert.deepEqual(cfgGlobal.exemptPaths, [...DEFAULT_EXEMPT_PATHS, "docs/global-allow/"]);
+
+    // 3. Project .agents/context-mode.json merges custom paths additively onto global custom paths while preserving defaults
+    fs.writeFileSync(
+      projectJsonPath,
+      JSON.stringify({
+        exemptPaths: ["docs/global-allow/", "docs/project-specs/"]
+      })
+    );
+    const cfgMerged = loadConfig({ cwd: projDir, dbPath, env: {} });
+    assert.deepEqual(cfgMerged.exemptPaths, [
+      ...DEFAULT_EXEMPT_PATHS,
+      "docs/global-allow/",
+      "docs/project-specs/"
+    ]);
+
+    // 4. Setting global exemptPaths to null clears global custom paths while preserving all 8 defaults (project still merges)
+    fs.writeFileSync(globalJsonPath, JSON.stringify({ exemptPaths: null }));
+    const cfgNullGlobal = loadConfig({ cwd: projDir, dbPath, env: {} });
+    assert.deepEqual(cfgNullGlobal.exemptPaths, [
+      ...DEFAULT_EXEMPT_PATHS,
+      "docs/global-allow/",
+      "docs/project-specs/"
+    ]);
+
+    // 5. CONTEXT_MODE_EXEMPT_PATHS env override sets custom paths while preserving all 8 defaults (CSV and JSON array)
+    const cfgEnvCsv = loadConfig({
+      cwd: projDir,
+      dbPath,
+      env: { CONTEXT_MODE_EXEMPT_PATHS: "env/one/, env/two/, env/one/" }
+    });
+    assert.deepEqual(cfgEnvCsv.exemptPaths, [...DEFAULT_EXEMPT_PATHS, "env/one/", "env/two/"]);
+
+    const cfgEnvJson = loadConfig({
+      cwd: projDir,
+      dbPath,
+      env: { CONTEXT_MODE_EXEMPT_PATHS: '["env/json-a/", "env/json-b/"]' }
+    });
+    assert.deepEqual(cfgEnvJson.exemptPaths, [...DEFAULT_EXEMPT_PATHS, "env/json-a/", "env/json-b/"]);
+
+    // 6. Invalid/root entries fail fast
+    fs.writeFileSync(globalJsonPath, JSON.stringify({ exemptPaths: ["/"] }));
+    assert.throws(
+      () => loadConfig({ cwd: projDir, dbPath, env: {} }),
+      /root or home wildcard patterns are not allowed/
+    );
+
+    fs.writeFileSync(globalJsonPath, JSON.stringify({ exemptPaths: null }));
+    assert.throws(
+      () => loadConfig({ cwd: projDir, dbPath, env: { CONTEXT_MODE_EXEMPT_PATHS: "C:/" } }),
+      /root or home wildcard patterns are not allowed/
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

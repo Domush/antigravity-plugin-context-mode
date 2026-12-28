@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { isExecutedAsMain } from "../lib/platform.js";
 import { ContextModeStore, formatExemptSummary } from "../lib/store.js";
-import { resolveSharedSessionId, formatBytes, getMaxLineRange } from "./pre-tool-use.js";
+import { resolveSharedSessionId, formatBytes } from "./pre-tool-use.js";
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -24,6 +24,7 @@ export function buildStatusMessage({
   exemptCategories = [],
   exemptExtensions = [],
   customExtensions = [],
+  exemptPaths = [],
   isUpdate = false
 } = {}) {
   const cutoffFormatted =
@@ -33,7 +34,8 @@ export function buildStatusMessage({
 
   const exemptSummary = formatExemptSummary({
     activeCats: exemptCategories,
-    customs: customExtensions
+    customs: customExtensions,
+    exemptPaths
   });
 
   const header = isUpdate
@@ -57,7 +59,9 @@ async function main() {
     if (rawInput && rawInput.trim()) {
       payload = JSON.parse(rawInput);
     }
-  } catch {}
+  } catch (err) {
+    process.stderr.write(`[context-mode session-start] Failed to parse hook payload: ${err.message}\n`);
+  }
 
   const cwd = payload.cwd || process.cwd();
   const sessionId = resolveSharedSessionId(payload);
@@ -65,6 +69,7 @@ async function main() {
   let exemptCats = [];
   let exemptExts = [];
   let customExts = [];
+  let exemptPaths = [];
 
   try {
     const store = new ContextModeStore({ cwd });
@@ -74,18 +79,22 @@ async function main() {
     exemptCats = store.getExemptCategories(sessionId);
     exemptExts = store.getExemptExtensions(sessionId);
     customExts = store.getCustomExemptExtensions(sessionId);
+    exemptPaths = store.getExemptPaths(sessionId, { cwd });
 
     // Save informed configuration signature for this session so PreInvocation stays in sync
-    const sig = `${cutoff}:${exemptExts.slice().sort().join(",")}`;
+    const sig = `${cutoff}:${exemptExts.slice().sort().join(",")}:${exemptPaths.slice().sort().join(",")}`;
     store.setMeta(`informed_config:session:${sessionId}`, sig);
     store.close();
-  } catch {}
+  } catch (err) {
+    process.stderr.write(`[context-mode session-start] Failed to read session state: ${err.message}\n`);
+  }
 
   const message = buildStatusMessage({
     cutoff,
     exemptCategories: exemptCats,
     exemptExtensions: exemptExts,
     customExtensions: customExts,
+    exemptPaths,
     isUpdate: false
   });
 

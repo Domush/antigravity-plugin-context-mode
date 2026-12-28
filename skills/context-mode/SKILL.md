@@ -16,7 +16,7 @@ Context Mode enforces a single-operation read/command cutoff (default 8 KB, conf
 
 * **Tool-Level Read Cutoff**: This threshold applies strictly to individual `read_file` calls or terminal dump commands (`cat`, `Get-Content`, `type`) on non-exempt text/code files to protect against accidental bloat.
 * **NOT the LLM Context Window**: The model retains its full, large context window capacity. Do **not** confuse the tool-level read cutoff (e.g. 8 KB) with the model's context window.
-* **Dynamic Active Exemptions**: Active file category exemptions and custom extensions are dynamically loaded from SQLite and injected into your session by the `SessionStart` and `PreInvocation` hooks. Files matching active exemptions bypass cutoff protection. Use `ctx_stats` or `ctx_doctor` to check live exemptions at any time.
+* **Dynamic Active Exemptions**: Built-in upload, plugin, and skill directories are always exempt and cannot be limited. Active file category exemptions, custom extensions, and custom exempt paths are dynamically loaded and injected into your session by the `SessionStart` and `PreInvocation` hooks. Files matching active exemptions bypass cutoff protection. Use `ctx_stats` or `ctx_doctor` to check live exemptions at any time.
 * **Intra-File & Directory Searches (Prioritize `ctx_search`)**: Whenever you need to locate symbols, methods, config values, or error patterns in any file or directory, pass `path` (or an array of paths) to `ctx_search(queries: [...], path: "path/to/target")`. Omitting `path` searches only pre-indexed content in the active project (`worktree`); passing `path` is required to auto-index unindexed or modified files on disk.
 
 ---
@@ -76,13 +76,13 @@ Executes multiple shell commands in batch. The combined outputs are indexed and 
 ```
 
 ### 5. `ctx_stats`
-Generates a token savings and status report showing active cutoff, exempt categories, raw bytes handled, and estimated tokens kept out of the model's context window:
+Generates a token savings and status report showing active cutoff, exempt categories, exempt paths, raw bytes handled, and estimated tokens kept out of the model's context window:
 ```json
 {}
 ```
 
 ### 6. `ctx_doctor`
-Checks SQLite database health, active cutoff limits, exempt categories, FTS5 availability, and active runtimes.
+Checks SQLite database health, active cutoff limits, exempt categories, exempt paths, FTS5 availability, and active runtimes.
 
 ---
 

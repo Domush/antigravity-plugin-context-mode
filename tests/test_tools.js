@@ -93,6 +93,8 @@ test("Tools suite - ctx_execute, ctx_search (JIT indexing), ctx_stats", async ()
     assert.ok(statsRes.report.includes("Directory Scan Cap:"));
     assert.ok(statsRes.report.includes("Database Size:"));
     assert.ok(statsRes.report.includes("Exempt Categories:"));
+    assert.ok(statsRes.report.includes("Exempt Paths:"));
+    assert.ok(statsRes.report.includes("Built-in (uploads, plugins & skills)"));
     assert.ok(statsRes.stats.calls >= 1);
     assert.equal(statsRes.stats.activeCutoffBytes, 8192);
     assert.equal(statsRes.stats.previewLimitBytes, 4096);
@@ -100,13 +102,33 @@ test("Tools suite - ctx_execute, ctx_search (JIT indexing), ctx_stats", async ()
     assert.ok(statsRes.stats.exemptCategories.includes("images"));
     assert.ok(statsRes.stats.exemptExtensions.includes(".png"));
     assert.ok(statsRes.stats.exemptExtensions.includes(".pdf"));
+    assert.deepEqual(statsRes.stats.customExemptPaths, []);
+    assert.equal(Array.isArray(statsRes.stats.exemptPaths), true);
+    assert.equal(statsRes.stats.exemptPaths.length, 8);
+    assert.ok(statsRes.stats.exemptPaths.includes("/.user_uploaded/"));
+    assert.ok(statsRes.stats.exemptPaths.includes("~/.gemini/config/plugins/"));
+    assert.ok(statsRes.stats.exemptPaths.includes("/.agents/skills/"));
 
-    // 7. ctx_doctor
+    // 8. ctx_doctor
     const docRes = await tools.ctx_doctor();
     assert.equal(docRes.doctor.status, "HEALTHY");
     assert.equal(docRes.doctor.activeCutoffBytes, 8192);
     assert.ok(docRes.doctor.exemptCategories.includes("images"));
     assert.ok(docRes.doctor.exemptExtensionsCount > 0);
+    assert.deepEqual(docRes.doctor.customExemptPaths, []);
+    assert.equal(Array.isArray(docRes.doctor.exemptPaths), true);
+    assert.equal(docRes.doctor.exemptPathsCount, docRes.doctor.exemptPaths.length);
+    assert.equal(docRes.doctor.exemptPathsCount, 8);
+    assert.ok(docRes.doctor.exemptPaths.includes("~/.gemini/config/skills/"));
+
+    // 8b. Adding a custom exempt path surfaces in both customExemptPaths and report
+    store.addExemptPath("docs/specs/", "tools-session");
+    const customStatsRes = await tools.ctx_stats();
+    assert.deepEqual(customStatsRes.stats.customExemptPaths, ["docs/specs/"]);
+    assert.ok(customStatsRes.report.includes("Built-in + docs/specs/"));
+    const customDocRes = await tools.ctx_doctor();
+    assert.deepEqual(customDocRes.doctor.customExemptPaths, ["docs/specs/"]);
+    assert.equal(customDocRes.doctor.exemptPathsCount, 9);
   } finally {
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

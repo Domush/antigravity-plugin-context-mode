@@ -17,5 +17,5 @@ When `context-mode` is active, agents MUST adhere to context budgeting laws whil
 3. **Zero Raw Log Dumps**: Never run unbounded terminal commands (`cat`, `Get-Content`, `type`, unpaged `git log`, direct `curl`/`wget` to stdout). Pipe to limiters for only the specific lines needed (e.g. `| Select-Object -First <lines>` or `| head -n <lines>`) or run via `ctx_execute`.
 
 4. **Token Verification & Active Status**:
-   - The active cutoff limit and currently active exempt file types are dynamically announced in the session status message and on configuration changes.
+   - The active cutoff limit, exempt file types, and active exempt paths (built-in uploads, plugins & skills are always exempt, plus any custom paths) are dynamically announced in the session status message and on configuration changes.
    - To inspect live token savings, the active cutoff, and live exemption status at any time, run `ctx_stats` or `ctx_doctor`.

@@ -27,7 +27,9 @@ async function main() {
     if (rawInput && rawInput.trim()) {
       payload = JSON.parse(rawInput);
     }
-  } catch {}
+  } catch (err) {
+    process.stderr.write(`[context-mode pre-invocation] Failed to parse hook payload: ${err.message}\n`);
+  }
 
   const cwd = payload.cwd || process.cwd();
   const sessionId = resolveSharedSessionId(payload);
@@ -38,8 +40,9 @@ async function main() {
     const exemptCats = store.getExemptCategories(sessionId);
     const exemptExts = store.getExemptExtensions(sessionId);
     const customExts = store.getCustomExemptExtensions(sessionId);
+    const exemptPaths = store.getExemptPaths(sessionId, { cwd });
 
-    const sig = `${cutoff}:${exemptExts.slice().sort().join(",")}`;
+    const sig = `${cutoff}:${exemptExts.slice().sort().join(",")}:${exemptPaths.slice().sort().join(",")}`;
     const lastInformed = store.getMeta(`informed_config:session:${sessionId}`);
 
     if (lastInformed !== sig) {
@@ -51,6 +54,7 @@ async function main() {
         exemptCategories: exemptCats,
         exemptExtensions: exemptExts,
         customExtensions: customExts,
+        exemptPaths,
         isUpdate: Boolean(lastInformed)
       });
 
@@ -69,7 +73,9 @@ async function main() {
     }
 
     store.close();
-  } catch {}
+  } catch (err) {
+    process.stderr.write(`[context-mode pre-invocation] Failed to check session config: ${err.message}\n`);
+  }
 
   process.stdout.write(JSON.stringify({}) + "\n");
 }

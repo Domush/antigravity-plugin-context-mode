@@ -14,6 +14,8 @@ function runHook(hookPath, stdinJson, env = {}) {
   return new Promise((resolve, reject) => {
     const childEnv = { ...process.env, ...env };
     delete childEnv.ANTIGRAVITY_CONVERSATION_ID;
+    delete childEnv.ANTIGRAVITY_ROOT_CONVERSATION_ID;
+    delete childEnv.ANTIGRAVITY_PARENT_CONVERSATION_ID;
     const child = spawn(process.execPath, [hookPath], {
       stdio: ["pipe", "pipe", "pipe"],
       env: childEnv
@@ -1109,6 +1111,219 @@ test("PreToolUse hook - adaptive getMaxLineRange and hardened run_command bypass
     const resLinked = await runHook(linkedHook, { cwd: testDir, toolCall: { name: "read_file", args: { Path: hugeLog } } }, env);
     assert.equal(resLinked.decision, "deny");
   } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse hook - plugin and skill paths bypass read_file and inspectCommand; siblings are blocked", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-exempt-hooks-"));
+  const fakeHome = path.join(testDir, "home");
+  const repoDir = path.join(testDir, "repo");
+  const testDb = path.join(testDir, "exempt.db");
+  const largeContent = "E".repeat(12 * 1024); // > 8 KB cutoff
+
+  const exemptFiles = [
+    path.join(fakeHome, ".gemini", "config", "plugins", "demo-plugin", "rules.md"),
+    path.join(repoDir, ".gemini", "plugins", "local-plugin", "manifest.md"),
+    path.join(fakeHome, ".gemini", "config", "skills", "demo-skill", "SKILL.md"),
+    path.join(repoDir, ".agents", "skills", "proj-skill", "SKILL.md"),
+    path.join(repoDir, ".gemini", "skills", "gem-skill", "SKILL.md")
+  ];
+
+  const siblingNonExemptFiles = [
+    path.join(fakeHome, ".gemini", "config", "plugins-evil", "payload.md"),
+    path.join(repoDir, ".agents", "skills-old", "SKILL.md")
+  ];
+
+  for (const file of [...exemptFiles, ...siblingNonExemptFiles]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, largeContent);
+  }
+
+  const env = {
+    CONTEXT_MODE_DB_PATH: testDb,
+    HOME: fakeHome,
+    USERPROFILE: fakeHome
+  };
+
+  try {
+    // 1. All 5 plugin/skill paths bypass read_file and cat/Get-Content
+    for (const file of exemptFiles) {
+      const readRes = await runHook(hookFile, { cwd: repoDir, toolCall: { name: "read_file", args: { Path: file } } }, env);
+      assert.equal(readRes.decision, "allow", `Expected read_file allow for ${file}`);
+
+      const catRes = await runHook(hookFile, { cwd: repoDir, toolCall: { name: "run_command", args: { CommandLine: `cat "${file}"` } } }, env);
+      assert.equal(catRes.decision, "allow", `Expected cat allow for ${file}`);
+
+      const gcRes = await runHook(hookFile, { cwd: repoDir, toolCall: { name: "run_command", args: { CommandLine: `Get-Content "${file}"` } } }, env);
+      assert.equal(gcRes.decision, "allow", `Expected Get-Content allow for ${file}`);
+    }
+
+    // 2. Non-exempt sibling paths over cutoff are denied
+    for (const file of siblingNonExemptFiles) {
+      const readRes = await runHook(hookFile, { cwd: repoDir, toolCall: { name: "read_file", args: { Path: file } } }, env);
+      assert.equal(readRes.decision, "deny", `Expected read_file deny for sibling ${file}`);
+
+      const catRes = await runHook(hookFile, { cwd: repoDir, toolCall: { name: "run_command", args: { CommandLine: `cat "${file}"` } } }, env);
+      assert.equal(catRes.decision, "deny", `Expected cat deny for sibling ${file}`);
+    }
+
+    // 3. [DEF-04] Tilde (~/) paths in run_command expand against HOME/USERPROFILE (not cwd)
+    const secretHomeFile = path.join(fakeHome, "large-secret.txt");
+    fs.writeFileSync(secretHomeFile, largeContent);
+    const tildeAllowRes = await runHook(
+      hookFile,
+      { cwd: repoDir, toolCall: { name: "run_command", args: { CommandLine: "cat ~/.gemini/config/plugins/demo-plugin/rules.md" } } },
+      env
+    );
+    assert.equal(tildeAllowRes.decision, "allow", "Expected cat ~/.gemini/config/plugins/demo-plugin/rules.md to be allowed");
+
+    const tildeDenyRes = await runHook(
+      hookFile,
+      { cwd: repoDir, toolCall: { name: "run_command", args: { CommandLine: "cat ~/large-secret.txt" } } },
+      env
+    );
+    assert.equal(tildeDenyRes.decision, "deny", "Expected cat ~/large-secret.txt (>8 KB) to be intercepted");
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("PreToolUse fast-path safety - built-in defaults stay exempt while removed custom paths enforce cutoff immediately", async () => {
+  const hookFile = path.resolve("hooks/pre-tool-use.js");
+  const { tryFastPathAllow } = await import("../hooks/pre-tool-use.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-fastpath-"));
+  const fakeHome = path.join(testDir, "home");
+  const repoDir = path.join(testDir, "repo");
+  const testDb = path.join(testDir, "override.db");
+  const pluginFile = path.join(fakeHome, ".gemini", "config", "plugins", "demo", "big.md");
+  const uploadFile = path.join(repoDir, ".user_uploaded", "big.txt");
+  const customSpecFile = path.join(repoDir, "docs", "specs", "architecture.md");
+
+  fs.mkdirSync(path.dirname(pluginFile), { recursive: true });
+  fs.mkdirSync(path.dirname(uploadFile), { recursive: true });
+  fs.mkdirSync(path.dirname(customSpecFile), { recursive: true });
+  fs.mkdirSync(path.join(repoDir, ".agents"), { recursive: true });
+  fs.writeFileSync(pluginFile, "X".repeat(12 * 1024));
+  fs.writeFileSync(uploadFile, "U".repeat(12 * 1024));
+  fs.writeFileSync(customSpecFile, "S".repeat(12 * 1024));
+  fs.writeFileSync(
+    path.join(repoDir, ".agents", "context-mode.json"),
+    JSON.stringify({ exemptPaths: ["docs/specs/"] })
+  );
+
+  const env = {
+    CONTEXT_MODE_DB_PATH: testDb,
+    HOME: fakeHome,
+    USERPROFILE: fakeHome
+  };
+
+  // Before DB exists, fast-path allows both built-in defaults and configured custom paths
+  assert.equal(
+    tryFastPathAllow({ cwd: repoDir, toolCall: { name: "read_file", args: { Path: pluginFile } } }, env),
+    true
+  );
+  assert.equal(
+    tryFastPathAllow({ cwd: repoDir, toolCall: { name: "read_file", args: { Path: uploadFile } } }, env),
+    true
+  );
+  assert.equal(
+    tryFastPathAllow({ cwd: repoDir, toolCall: { name: "read_file", args: { Path: customSpecFile } } }, env),
+    true
+  );
+
+  const store = new ContextModeStore({ dbPath: testDb, cwd: repoDir });
+  const convId = "conv-custom-fastpath";
+  try {
+    // Removing a custom path in SQLite (or setting empty custom list) disables fast-path for that custom path
+    store.setExemptPaths([], convId);
+
+    // Built-in defaults remain unconditionally fast-path-allowed even when DB exists
+    assert.equal(
+      tryFastPathAllow({ cwd: repoDir, toolCall: { name: "read_file", args: { Path: pluginFile } } }, env),
+      true
+    );
+    assert.equal(
+      tryFastPathAllow({ cwd: repoDir, toolCall: { name: "read_file", args: { Path: uploadFile } } }, env),
+      true
+    );
+
+    // Custom path must NOT short-circuit once DB exists and must be denied by PreToolUse
+    assert.equal(
+      tryFastPathAllow({ cwd: repoDir, toolCall: { name: "read_file", args: { Path: customSpecFile } } }, env),
+      false
+    );
+
+    const specRes = await runHook(
+      hookFile,
+      { conversationId: convId, cwd: repoDir, toolCall: { name: "read_file", args: { Path: customSpecFile } } },
+      env
+    );
+    assert.equal(specRes.decision, "deny");
+
+    // Built-in default files are still allowed
+    const pluginRes = await runHook(
+      hookFile,
+      { conversationId: convId, cwd: repoDir, toolCall: { name: "read_file", args: { Path: pluginFile } } },
+      env
+    );
+    assert.deepEqual(pluginRes, { decision: "allow" });
+
+    const uploadRes = await runHook(
+      hookFile,
+      { conversationId: convId, cwd: repoDir, toolCall: { name: "read_file", args: { Path: uploadFile } } },
+      env
+    );
+    assert.deepEqual(uploadRes, { decision: "allow" });
+  } finally {
+    store.close();
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+test("SessionStart & PreInvocation - dynamic exemptPaths summary and mid-session sig change detection", async () => {
+  const sessionStartHook = path.resolve("hooks/session-start.js");
+  const preInvocationHook = path.resolve("hooks/pre-invocation.js");
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "ctxm-session-exempt-"));
+  const testDb = path.join(testDir, "session.db");
+  const convId = "conv-exempt-sig";
+  const env = { CONTEXT_MODE_DB_PATH: testDb };
+
+  const store = new ContextModeStore({ dbPath: testDb, cwd: testDir });
+  try {
+    // 1. Set a custom path globally before SessionStart (built-in defaults remain active)
+    store.setExemptPaths(["docs/allowed-only/"], null);
+
+    const startRes = await runHook(sessionStartHook, { conversationId: convId, cwd: testDir }, env);
+    const startMsg = startRes.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(startMsg.includes("built-in exempt paths (uploads, plugins & skills) + custom (docs/allowed-only/)"));
+    assert.equal(startMsg.includes(".user_uploaded/"), false);
+
+    // 2. Unchanged config -> PreInvocation stays quiet
+    const quietRes = await runHook(preInvocationHook, { conversationId: convId, cwd: testDir }, env);
+    assert.deepEqual(quietRes, {});
+
+    // 3. Mid-session custom exemptPaths addition -> PreInvocation announces update once
+    store.addExemptPath("docs/new-path/", convId);
+    const updateRes = await runHook(preInvocationHook, { conversationId: convId, cwd: testDir }, env);
+    const updateMsg = updateRes.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(updateMsg.includes("[context-mode config update]"));
+    assert.ok(updateMsg.includes("docs/new-path/"));
+
+    // 4. Subsequent invocation with same exemptPaths stays quiet
+    const quietAgain = await runHook(preInvocationHook, { conversationId: convId, cwd: testDir }, env);
+    assert.deepEqual(quietAgain, {});
+
+    // 5. Mid-session custom exemptPaths removal -> PreInvocation announces update once
+    store.removeExemptPath("docs/new-path/", convId);
+    const removeRes = await runHook(preInvocationHook, { conversationId: convId, cwd: testDir }, env);
+    const removeMsg = removeRes.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(removeMsg.includes("[context-mode config update]"));
+    assert.ok(removeMsg.includes("built-in exempt paths (uploads, plugins & skills) + custom (docs/allowed-only/)"));
+    assert.equal(removeMsg.includes("docs/new-path/"), false);
+  } finally {
+    store.close();
     fs.rmSync(testDir, { recursive: true, force: true });
   }
 });

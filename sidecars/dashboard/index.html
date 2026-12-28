@@ -144,10 +144,10 @@
           <span class="text-[10px] font-normal text-slate-400 font-sans">(Bypass size cutoff)</span>
         </div>
         <div class="flex items-center gap-2">
-          <span class="text-[10px] text-emerald-400 font-mono flex items-center gap-1" title="Files attached directly in chat messages bypass cutoff restrictions so agents can inspect them in full">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> @ / Drag-drop attachments always exempt
+          <span class="text-[10px] text-emerald-400 font-mono flex items-center gap-1" title="Built-in upload, plugin, and skill directories are always exempt and cannot be limited">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> <span>Uploads, plugins &amp; skills always exempt</span>
           </span>
-          <button onclick="resetExemptions()" class="text-[10px] px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/10 text-slate-400 hover:text-white border border-white/10 transition cursor-pointer" title="Restore default file categories and clear custom extensions">
+          <button onclick="resetExemptions()" class="text-[10px] px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/10 text-slate-400 hover:text-white border border-white/10 transition cursor-pointer" title="Restore default file categories and clear custom extensions and custom exempt paths">
             Reset Defaults
           </button>
         </div>
@@ -160,31 +160,31 @@
           <span id="category-summary" class="text-[10px] text-slate-500 font-mono">6 of 7 active</span>
         </div>
         <div id="category-toggles" class="flex flex-wrap gap-1.5">
-          <button onclick="toggleCategory('images')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Images — Click to disable">
+          <button onclick="toggleCategory('images')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Images (10 types: .png, .jpg, .jpeg, .gif, .webp, .svg, .bmp, .ico, .tiff, .psd) — Click to disable">
             <span class="w-1.5 h-1.5 rounded-full bg-[#00e599]"></span>
             <span>Images</span>
           </button>
-          <button onclick="toggleCategory('documents')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Documents — Click to disable">
+          <button onclick="toggleCategory('documents')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Documents (9 types: .pdf, .docx, .doc, .xlsx, .xls, .pptx, .ppt, .odt, .rtf) — Click to disable">
             <span class="w-1.5 h-1.5 rounded-full bg-[#00e599]"></span>
             <span>Documents</span>
           </button>
-          <button onclick="toggleCategory('code')" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-400 hover:text-slate-200 border border-white/10 flex items-center gap-1.5 transition cursor-pointer select-none" title="Source Code — Click to enable">
+          <button onclick="toggleCategory('code')" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-400 hover:text-slate-200 border border-white/10 flex items-center gap-1.5 transition cursor-pointer select-none" title="Source Code (31 types: .js, .mjs, .cjs, .ts, .tsx, .jsx, .py, .rs, .go, .java, .kt, .kts, .scala, .swift, .rb, .php, .lua, .luau, .c, .cpp, .h, .cs, .csx, .html, .css, .json, .yaml, .yml, .sql, .sh, .ps1) — Click to enable">
             <span class="w-1.5 h-1.5 rounded-full bg-slate-600"></span>
             <span>Source Code</span>
           </button>
-          <button onclick="toggleCategory('models3d')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="3D Models — Click to disable">
+          <button onclick="toggleCategory('models3d')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="3D Models (10 types: .blend, .fbx, .obj, .gltf, .glb, .stl, .dae, .3ds, .step, .iges) — Click to disable">
             <span class="w-1.5 h-1.5 rounded-full bg-[#00e599]"></span>
             <span>3D Models</span>
           </button>
-          <button onclick="toggleCategory('music')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Music — Click to disable">
+          <button onclick="toggleCategory('music')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Music (8 types: .mp3, .wav, .ogg, .flac, .aac, .m4a, .wma, .midi) — Click to disable">
             <span class="w-1.5 h-1.5 rounded-full bg-[#00e599]"></span>
             <span>Music</span>
           </button>
-          <button onclick="toggleCategory('video')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Video — Click to disable">
+          <button onclick="toggleCategory('video')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Video (8 types: .mp4, .mov, .avi, .mkv, .webm, .flv, .wmv, .m4v) — Click to disable">
             <span class="w-1.5 h-1.5 rounded-full bg-[#00e599]"></span>
             <span>Video</span>
           </button>
-          <button onclick="toggleCategory('archives')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Archives — Click to disable">
+          <button onclick="toggleCategory('archives')" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none" title="Archives (6 types: .zip, .tar, .gz, .7z, .rar, .wasm) — Click to disable">
             <span class="w-1.5 h-1.5 rounded-full bg-[#00e599]"></span>
             <span>Archives</span>
           </button>
@@ -194,24 +194,29 @@
       <!-- Custom File Extensions Section -->
       <div class="pt-3 border-t border-white/[0.05] space-y-2">
         <div class="flex items-center justify-between text-[11px] text-slate-400">
-          <span class="font-medium">Custom File Types:</span>
-          <span id="custom-count" class="text-[10px] text-slate-500 font-mono">0 custom</span>
+          <span class="font-medium">Custom Exemptions:</span>
+          <span id="custom-count" class="text-[10px] text-slate-500 font-mono">0 ext · 0 paths</span>
         </div>
 
-        <!-- Custom Tags List Container -->
+        <!-- Unified Custom Extensions & Exempt Paths Tags List -->
         <div id="exempt-tags" class="flex flex-wrap gap-1.5 min-h-[28px] items-center">
-          <div class="text-slate-500 italic text-xs">Loading custom extensions...</div>
+          <div class="text-slate-500 italic text-xs">Loading exemptions...</div>
         </div>
 
-        <!-- Add Custom Tag Form -->
-        <div class="flex gap-2 pt-1">
-          <input id="new-exempt-input" type="text" placeholder="Add custom extension (e.g. .csv, .parquet, .log)..." 
-                 class="bg-black/40 border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono w-72"
-                 onkeydown="if(event.key==='Enter') addExemption()" />
+        <!-- Unified Add Form with Ext | Path Toggle -->
+        <div class="flex flex-wrap gap-2 pt-1 items-center">
+          <div class="inline-flex rounded-lg border border-white/10 bg-black/40 p-0.5 text-[10px] font-semibold" role="group" aria-label="Exemption type">
+            <button id="exempt-mode-ext" type="button" onclick="setExemptInputMode('ext')" class="px-2.5 py-1 rounded-md bg-indigo-600 text-white transition cursor-pointer">Ext</button>
+            <button id="exempt-mode-path" type="button" onclick="setExemptInputMode('path')" class="px-2.5 py-1 rounded-md text-slate-400 hover:text-white transition cursor-pointer">Path</button>
+          </div>
+          <input id="new-exempt-input" type="text" placeholder="Add custom extension (e.g. .csv, .parquet, .log)..."
+                 class="bg-black/40 border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono w-72 sm:w-80"
+                 onkeydown="if(event.key==='Enter') addExemption()" oninput="setExemptError('')" />
           <button onclick="addExemption()" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition text-xs shadow-sm cursor-pointer">
             + Add
           </button>
         </div>
+        <div id="exempt-error" class="hidden text-[11px] text-rose-400 font-mono"></div>
       </div>
 
       <!-- Scope note explaining persistence -->
@@ -602,12 +607,74 @@
     const DEFAULT_CATEGORIES_META = [
       { id: 'images', name: 'Images', extensions: ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico', '.tiff', '.psd'] },
       { id: 'documents', name: 'Documents', extensions: ['.pdf', '.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.odt', '.rtf'] },
-      { id: 'code', name: 'Source Code', extensions: ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.rs', '.go', '.java', '.c', '.cpp', '.h', '.cs', '.html', '.css', '.json', '.yaml', '.yml', '.sql', '.sh', '.ps1'] },
+      { id: 'code', name: 'Source Code', extensions: ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.rs', '.go', '.java', '.kt', '.kts', '.scala', '.swift', '.rb', '.php', '.lua', '.luau', '.c', '.cpp', '.h', '.cs', '.csx', '.html', '.css', '.json', '.yaml', '.yml', '.sql', '.sh', '.ps1'] },
       { id: 'models3d', name: '3D Models', extensions: ['.blend', '.fbx', '.obj', '.gltf', '.glb', '.stl', '.dae', '.3ds', '.step', '.iges'] },
       { id: 'music', name: 'Music', extensions: ['.mp3', '.wav', '.ogg', '.flac', '.aac', '.m4a', '.wma', '.midi'] },
       { id: 'video', name: 'Video', extensions: ['.mp4', '.mov', '.avi', '.mkv', '.webm', '.flv', '.wmv', '.m4v'] },
       { id: 'archives', name: 'Archives', extensions: ['.zip', '.tar', '.gz', '.7z', '.rar', '.wasm'] }
     ];
+
+    let exemptInputMode = 'ext';
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function setExemptError(message) {
+      const el = document.getElementById('exempt-error');
+      if (!el) return;
+      if (message) {
+        el.innerText = message;
+        el.classList.remove('hidden');
+      } else {
+        el.innerText = '';
+        el.classList.add('hidden');
+      }
+    }
+
+    function setExemptInputMode(mode) {
+      exemptInputMode = mode === 'path' ? 'path' : 'ext';
+      const extBtn = document.getElementById('exempt-mode-ext');
+      const pathBtn = document.getElementById('exempt-mode-path');
+      const input = document.getElementById('new-exempt-input');
+      if (extBtn && pathBtn) {
+        if (exemptInputMode === 'path') {
+          pathBtn.className = 'px-2.5 py-1 rounded-md bg-emerald-600 text-white transition cursor-pointer';
+          extBtn.className = 'px-2.5 py-1 rounded-md text-slate-400 hover:text-white transition cursor-pointer';
+        } else {
+          extBtn.className = 'px-2.5 py-1 rounded-md bg-indigo-600 text-white transition cursor-pointer';
+          pathBtn.className = 'px-2.5 py-1 rounded-md text-slate-400 hover:text-white transition cursor-pointer';
+        }
+      }
+      if (input) {
+        input.placeholder = exemptInputMode === 'path'
+          ? 'Add custom exempt path (e.g. ~/notes/ or .cache/docs/)...'
+          : 'Add custom extension (e.g. .csv, .parquet, .log)...';
+      }
+      setExemptError('');
+    }
+
+    function getActiveCustomExemptPaths(s) {
+      if (!s) return [];
+      if (currentScope === 'lifetime') {
+        return s.globalCustomExemptPaths || s.customExemptPaths || [];
+      } else if (currentScope === 'app') {
+        return s.appCustomExemptPaths || s.globalCustomExemptPaths || s.customExemptPaths || [];
+      }
+      return s.conversationCustomExemptPaths || s.customExemptPaths || [];
+    }
+
+    function describeExemptPathMatch(pattern) {
+      const p = String(pattern || '');
+      if (p.startsWith('~/')) return 'Home directory prefix match (strict boundary)';
+      if (/^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('//')) return 'Absolute prefix match (strict boundary)';
+      return 'Directory segment match (strict / boundary)';
+    }
 
     const DEFAULT_ACTIVE_CATEGORIES = ['images', 'documents', 'models3d', 'music', 'video', 'archives'];
 
@@ -647,25 +714,27 @@
         categoriesContainer.innerHTML = categoriesList.map(cat => {
           const isActive = activeCats.includes(cat.id);
           const extCount = cat.extensions ? cat.extensions.length : 0;
-          const extSample = cat.extensions ? cat.extensions.slice(0, 6).join(', ') + (cat.extensions.length > 6 ? ', ...' : '') : '';
-          const tooltip = `${cat.name} (${extCount} types: ${extSample}) — Click to ${isActive ? 'disable' : 'enable'}`;
+          const allExts = cat.extensions ? cat.extensions.join(', ') : '';
+          const safeId = escapeHtml(cat.id);
+          const safeName = escapeHtml(cat.name);
+          const tooltip = escapeHtml(`${cat.name} (${extCount} types: ${allExts}) — Click to ${isActive ? 'disable' : 'enable'}`);
 
           if (isActive) {
             return `
-              <button onclick="toggleCategory('${cat.id}')" 
+              <button onclick="toggleCategory('${safeId}')" 
                       class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-[#00e599] border border-emerald-500/30 flex items-center gap-1.5 transition cursor-pointer select-none"
                       title="${tooltip}">
                 <span class="w-1.5 h-1.5 rounded-full bg-[#00e599]"></span>
-                <span>${cat.name}</span>
+                <span>${safeName}</span>
               </button>
             `;
           } else {
             return `
-              <button onclick="toggleCategory('${cat.id}')" 
+              <button onclick="toggleCategory('${safeId}')" 
                       class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-slate-400 hover:text-slate-200 border border-white/10 flex items-center gap-1.5 transition cursor-pointer select-none"
                       title="${tooltip}">
                 <span class="w-1.5 h-1.5 rounded-full bg-slate-600"></span>
-                <span>${cat.name}</span>
+                <span>${safeName}</span>
               </button>
             `;
           }
@@ -676,7 +745,7 @@
         catSummary.innerText = `${activeCats.length} of ${categoriesList.length} active`;
       }
 
-      // 2. Update Custom File Extension Tags
+      // 2. Update Unified Custom Extensions & Custom Exempt Paths Tags
       const tagsContainer = document.getElementById('exempt-tags');
       const customCount = document.getElementById('custom-count');
       let customList = [];
@@ -689,22 +758,33 @@
           customList = s.conversationCustomExtensions || s.customExtensions || [];
         }
       }
+      const pathList = getActiveCustomExemptPaths(s);
 
       if (tagsContainer) {
-        if (customList && customList.length > 0) {
-          tagsContainer.innerHTML = customList.map(ext => `
-            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-mono text-[11px]">
-              <span>${ext}</span>
-              <button onclick="removeExemption('${ext}')" class="hover:text-rose-400 text-slate-400 font-bold ml-1 transition cursor-pointer" title="Remove custom exemption">×</button>
-            </span>
-          `).join('');
+        const extChips = customList.map(ext => `
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-mono text-[11px]">
+            <span class="text-[9px] font-bold uppercase tracking-wide text-indigo-400/80">EXT</span>
+            <span>${escapeHtml(ext)}</span>
+            <button data-value="${escapeHtml(ext)}" onclick="removeExemption(this.dataset.value)" class="hover:text-rose-400 text-slate-400 font-bold ml-0.5 transition cursor-pointer" title="Remove custom extension">×</button>
+          </span>
+        `);
+        const pathChips = pathList.map(p => `
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-mono text-[11px]" title="${escapeHtml(p)} — ${escapeHtml(describeExemptPathMatch(p))}">
+            <span class="text-[9px] font-bold uppercase tracking-wide text-emerald-400/80">PATH</span>
+            <span>${escapeHtml(p)}</span>
+            <button data-value="${escapeHtml(p)}" onclick="removeExemptPath(this.dataset.value)" class="hover:text-rose-400 text-slate-400 font-bold ml-0.5 transition cursor-pointer" title="Remove custom exempt path">×</button>
+          </span>
+        `);
+        const allChips = [...extChips, ...pathChips];
+        if (allChips.length > 0) {
+          tagsContainer.innerHTML = allChips.join('');
         } else {
-          tagsContainer.innerHTML = '<span class="text-slate-500 italic text-xs">No custom file types added. Use input below to exempt custom extensions.</span>';
+          tagsContainer.innerHTML = '<span class="text-slate-500 italic text-xs">No custom exemptions configured.</span>';
         }
       }
 
       if (customCount) {
-        customCount.innerText = `${customList.length} custom`;
+        customCount.innerText = `${customList.length} ext · ${pathList.length} path${pathList.length === 1 ? '' : 's'}`;
       }
     }
 
@@ -749,47 +829,97 @@
       const input = document.getElementById('new-exempt-input');
       const val = input.value.trim();
       if (!val) return;
+      setExemptError('');
 
       const params = new URLSearchParams(window.location.search);
       const convId = window.sidecar?.conversationId || params.get('conversationId') || '';
 
+      const payload = exemptInputMode === 'path'
+        ? { action: 'addPath', path: val, scope: currentScope, conversationId: convId }
+        : { action: 'add', ext: val, scope: currentScope, conversationId: convId };
+
       try {
-        const queryUrl = `/api/exemptions?action=add&ext=${encodeURIComponent(val)}&scope=${encodeURIComponent(currentScope)}&conversationId=${encodeURIComponent(convId)}`;
-        const res = await apiFetch(queryUrl, { method: 'GET' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await apiFetch('/api/exemptions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          setExemptError(data.error || `Failed to add exemption (HTTP ${res.status})`);
+          return;
+        }
         input.value = '';
         refreshData(true);
       } catch (err) {
-        alert("Failed to add exemption: " + err.message);
+        setExemptError('Failed to add exemption: ' + err.message);
       }
     }
 
     async function removeExemption(ext) {
+      setExemptError('');
       const params = new URLSearchParams(window.location.search);
       const convId = window.sidecar?.conversationId || params.get('conversationId') || '';
 
       try {
-        const queryUrl = `/api/exemptions?action=remove&ext=${encodeURIComponent(ext)}&scope=${encodeURIComponent(currentScope)}&conversationId=${encodeURIComponent(convId)}`;
-        const res = await apiFetch(queryUrl, { method: 'GET' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await apiFetch('/api/exemptions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'remove', ext, scope: currentScope, conversationId: convId })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          setExemptError(data.error || `Failed to remove extension (HTTP ${res.status})`);
+          return;
+        }
         refreshData(true);
       } catch (err) {
-        alert("Failed to remove exemption: " + err.message);
+        setExemptError('Failed to remove extension: ' + err.message);
+      }
+    }
+
+    async function removeExemptPath(exemptPath) {
+      setExemptError('');
+      const params = new URLSearchParams(window.location.search);
+      const convId = window.sidecar?.conversationId || params.get('conversationId') || '';
+
+      try {
+        const res = await apiFetch('/api/exemptions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'removePath', path: exemptPath, scope: currentScope, conversationId: convId })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          setExemptError(data.error || `Failed to remove path (HTTP ${res.status})`);
+          return;
+        }
+        refreshData(true);
+      } catch (err) {
+        setExemptError('Failed to remove path: ' + err.message);
       }
     }
 
     async function resetExemptions() {
-      if (!confirm("Reset file categories to defaults and clear custom extensions?")) return;
+      if (!confirm("Reset file categories to defaults and clear custom extensions and custom exempt paths?")) return;
+      setExemptError('');
       const params = new URLSearchParams(window.location.search);
       const convId = window.sidecar?.conversationId || params.get('conversationId') || '';
 
       try {
-        const queryUrl = `/api/exemptions?action=reset&scope=${encodeURIComponent(currentScope)}&conversationId=${encodeURIComponent(convId)}`;
-        const res = await apiFetch(queryUrl, { method: 'GET' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await apiFetch('/api/exemptions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'reset', scope: currentScope, conversationId: convId })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          setExemptError(data.error || `Failed to reset exemptions (HTTP ${res.status})`);
+          return;
+        }
         refreshData(true);
       } catch (err) {
-        alert("Failed to reset exemptions: " + err.message);
+        setExemptError('Failed to reset exemptions: ' + err.message);
       }
     }
 

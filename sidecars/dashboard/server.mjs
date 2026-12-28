@@ -3,6 +3,7 @@ import path from "node:path";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { computePreviewLimitBytes } from "../../lib/config.js";
+import { DEFAULT_EXEMPT_PATHS } from "../../lib/exempt-paths.js";
 import { detectAppStartTime, loadSidecarSdk } from "../../lib/platform.js";
 import { ContextModeStore, FILE_CATEGORIES } from "../../lib/store.js";
 
@@ -14,7 +15,9 @@ function getPackageVersion() {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "../../package.json"), "utf8"));
     if (pkg.version) return pkg.version;
-  } catch {}
+  } catch (err) {
+    process.stderr.write(`[context-mode dashboard] Failed to read package.json version: ${err.message}\n`);
+  }
   return "1.0.0";
 }
 
@@ -33,7 +36,9 @@ try {
     store.clearSessionOverrides();
     store.setMeta("app_session_start_time", String(appStartTime));
   }
-} catch {}
+} catch (err) {
+  process.stderr.write(`[context-mode dashboard] Failed to reset session overrides on startup: ${err.message}\n`);
+}
 
 function resolveTargetSession(data, defaultConvId = "default") {
   const scope = data.scope || (data.sessionId === "all" ? "lifetime" : (data.sessionId === "app" ? "app" : "conversation"));
@@ -96,15 +101,165 @@ function getStatsPayload(data, defaultConvId = "default") {
     ? stats.globalCustomExtensions
     : (scope === "app" ? stats.appCustomExtensions : stats.conversationCustomExtensions);
 
+  stats.defaultExemptPaths = [...DEFAULT_EXEMPT_PATHS];
+  stats.conversationExemptPaths = store.getExemptPaths(convId);
+  stats.appExemptPaths = store.getExemptPaths("app");
+  stats.globalExemptPaths = store.getExemptPaths(null);
+  stats.exemptPaths = scope === "lifetime"
+    ? stats.globalExemptPaths
+    : (scope === "app" ? stats.appExemptPaths : stats.conversationExemptPaths);
+
+  stats.conversationCustomExemptPaths = store.getCustomExemptPaths(convId);
+  stats.appCustomExemptPaths = store.getCustomExemptPaths("app");
+  stats.globalCustomExemptPaths = store.getCustomExemptPaths(null);
+  stats.customExemptPaths = scope === "lifetime"
+    ? stats.globalCustomExemptPaths
+    : (scope === "app" ? stats.appCustomExemptPaths : stats.conversationCustomExemptPaths);
+
   const cfg = store.getConfig();
   stats.sandboxCapBytes = computePreviewLimitBytes(stats.cutoffBytes, cfg.maxOutputPreviewBytes);
   stats.dbSizeBytes = store.getDatabaseSizeBytes();
   stats.maxDatabaseSizeMB = cfg.maxDatabaseSizeMB;
   stats.isPaused = store.isPaused(targetSid);
-
   stats.version = getPackageVersion();
 
   return stats;
+}
+
+function handleCutoff(data, defaultConvId) {
+  const { scope, targetSid, convId } = resolveTargetSession(data, defaultConvId);
+  const cutoffBytes = data.cutoff === "none" || data.cutoff === 0 || data.cutoff === "0" ? 0 : parseInt(data.cutoff, 10);
+  const saved = store.setCutoff(cutoffBytes, targetSid);
+  return {
+    ok: true,
+    cutoffBytes: saved,
+    scope,
+    sessionId: targetSid,
+    globalCutoffBytes: store.getCutoff(null),
+    appCutoffBytes: store.getCutoff("app"),
+    conversationCutoffBytes: store.getCutoff(convId)
+  };
+}
+
+function handleExemptions(data, defaultConvId) {
+  const { scope, targetSid } = resolveTargetSession(data, defaultConvId);
+  const action = data.action || "get";
+
+  if (action === "toggleCategory" && data.category) {
+    const enabled = data.enabled !== undefined
+      ? (data.enabled === true || data.enabled === "true" || data.enabled === "1")
+      : null;
+    store.toggleExemptCategory(data.category, enabled, targetSid);
+  } else if (action === "setCategories" && Array.isArray(data.categories)) {
+    store.setExemptCategories(data.categories, targetSid);
+  } else if (action === "add" && data.ext) {
+    store.addCustomExemptExtension(data.ext, targetSid);
+  } else if (action === "remove" && data.ext) {
+    store.removeCustomExemptExtension(data.ext, targetSid);
+  } else if (action === "addPath") {
+    store.addExemptPath(data.path, targetSid);
+  } else if (action === "removePath") {
+    store.removeExemptPath(data.path, targetSid);
+  } else if (action === "setPaths") {
+    if (!Array.isArray(data.paths) && typeof data.paths !== "string") {
+      throw new TypeError("Invalid setPaths payload: 'paths' must be an array or string.");
+    }
+    store.setExemptPaths(data.paths, targetSid);
+  } else if (action === "resetPaths") {
+    store.resetExemptPaths(targetSid);
+  } else if (action === "reset") {
+    store.setExemptCategories(null, targetSid);
+    store.setCustomExemptExtensions([], targetSid);
+    store.resetExemptPaths(targetSid);
+  } else if (action === "set" && Array.isArray(data.extensions)) {
+    store.setExemptExtensions(data.extensions, targetSid);
+  }
+
+  return {
+    ok: true,
+    exemptCategories: store.getExemptCategories(targetSid),
+    customExtensions: store.getCustomExemptExtensions(targetSid),
+    exemptExtensions: store.getExemptExtensions(targetSid),
+    customExemptPaths: store.getCustomExemptPaths(targetSid),
+    exemptPaths: store.getExemptPaths(targetSid),
+    defaultExemptPaths: [...DEFAULT_EXEMPT_PATHS],
+    scope,
+    sessionId: targetSid
+  };
+}
+
+function handleToggleActive(data, defaultConvId) {
+  const { scope, targetSid } = resolveTargetSession(data, defaultConvId);
+  const current = store.isPaused(targetSid);
+  const newPaused = data.paused !== undefined
+    ? (data.paused === true || data.paused === "true" || data.paused === "1")
+    : !current;
+  const saved = store.setPaused(newPaused, targetSid);
+  return { ok: true, isPaused: saved, scope, sessionId: targetSid };
+}
+
+function handleResume(data, defaultConvId) {
+  const { scope, convId } = resolveTargetSession(data, defaultConvId);
+  if (scope === "lifetime" || scope === "all") {
+    return store.getResumeState("all", 10);
+  }
+  if (scope === "app" || scope === "session") {
+    return store.getResumeState("app", 10, { sinceTs: appStartTime });
+  }
+  return store.getResumeState(convId, 10);
+}
+
+function handleSourceChunks(data) {
+  const sourceId = data.sourceId;
+  if (!sourceId) return { ok: false, chunks: [] };
+  const chunks = store.getSourceChunks(sourceId);
+  return { ok: true, sourceId, chunks };
+}
+
+function handleSearch(data) {
+  const queries = Array.isArray(data.queries) ? data.queries : [data.query || ""];
+  return store.search({ queries, limit: 5 });
+}
+
+function handlePurge(data, defaultConvId) {
+  const { scope, convId } = resolveTargetSession(data, defaultConvId);
+  if (scope === "lifetime" || scope === "all") {
+    return store.purge({ scope: "all" });
+  }
+  if (scope === "app" || scope === "session") {
+    return store.purge({ scope: "app", sinceTs: appStartTime });
+  }
+  return store.purge({ scope: "conversation", sessionId: convId });
+}
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(payload));
+}
+
+function dispatchHttpJson(req, res, url, handler) {
+  const invoke = (data) => {
+    try {
+      sendJson(res, 200, handler(data));
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+  };
+
+  if (req.method === "GET") {
+    invoke(Object.fromEntries(url.searchParams.entries()));
+    return;
+  }
+
+  let body = "";
+  req.on("data", (chunk) => { body += chunk; });
+  req.on("end", () => {
+    try {
+      invoke(JSON.parse(body || "{}"));
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+  });
 }
 
 const { SidecarApp, ResponseClass } = await loadSidecarSdk({ baseDir: __dirname });
@@ -119,120 +274,49 @@ const isSidecarEnv = Boolean(
 if (isSidecarEnv) {
   const app = new SidecarApp();
 
-  app.page("/", () => {
-    return getRenderedHtml();
-  });
+  app.page("/", () => getRenderedHtml());
+  app.api("/api/stats", (data) => getStatsPayload(data, app.config.conversationId), "GET");
 
-  app.api("/api/stats", (data) => {
-    return getStatsPayload(data, app.config.conversationId);
-  }, "GET");
+  const cutoffHandler = (data) => handleCutoff(data, app.config.conversationId);
+  app.api("/api/cutoff", cutoffHandler, "GET");
+  app.api("/api/cutoff", cutoffHandler, "POST");
 
-  const handleCutoff = (data) => {
-    const { scope, targetSid, convId } = resolveTargetSession(data, app.config.conversationId);
-    const cutoffBytes = data.cutoff === "none" || data.cutoff === 0 || data.cutoff === "0" ? 0 : parseInt(data.cutoff, 10);
-    const saved = store.setCutoff(cutoffBytes, targetSid);
-    return {
-      ok: true,
-      cutoffBytes: saved,
-      scope,
-      sessionId: targetSid,
-      globalCutoffBytes: store.getCutoff(null),
-      appCutoffBytes: store.getCutoff("app"),
-      conversationCutoffBytes: store.getCutoff(convId)
-    };
-  };
-  app.api("/api/cutoff", handleCutoff, "GET");
-  app.api("/api/cutoff", handleCutoff, "POST");
-
-  const handleExemptions = (data) => {
-    const { scope, targetSid } = resolveTargetSession(data, app.config.conversationId);
-    const action = data.action || "get";
-    if (action === "toggleCategory" && data.category) {
-      store.toggleExemptCategory(data.category, data.enabled !== undefined ? (data.enabled === true || data.enabled === "true" || data.enabled === "1") : null, targetSid);
-    } else if (action === "setCategories" && Array.isArray(data.categories)) {
-      store.setExemptCategories(data.categories, targetSid);
-    } else if (action === "add" && data.ext) {
-      store.addCustomExemptExtension(data.ext, targetSid);
-    } else if (action === "remove" && data.ext) {
-      store.removeCustomExemptExtension(data.ext, targetSid);
-    } else if (action === "reset") {
-      store.setExemptCategories(null, targetSid);
-      store.setCustomExemptExtensions([], targetSid);
-    } else if (action === "set" && Array.isArray(data.extensions)) {
-      store.setExemptExtensions(data.extensions, targetSid);
-    }
-    return {
-      ok: true,
-      exemptCategories: store.getExemptCategories(targetSid),
-      customExtensions: store.getCustomExemptExtensions(targetSid),
-      exemptExtensions: store.getExemptExtensions(targetSid),
-      scope,
-      sessionId: targetSid
-    };
-  };
-  app.api("/api/exemptions", handleExemptions, "GET");
-  app.api("/api/exemptions", handleExemptions, "POST");
-
-  const handleToggleActive = (data) => {
-    const { scope, targetSid } = resolveTargetSession(data, app.config.conversationId);
-    const current = store.isPaused(targetSid);
-    const newPaused = data.paused !== undefined ? (data.paused === true || data.paused === "true" || data.paused === "1") : !current;
-    const saved = store.setPaused(newPaused, targetSid);
-    return { ok: true, isPaused: saved, scope, sessionId: targetSid };
-  };
-  app.api("/api/toggle-active", handleToggleActive, "GET");
-  app.api("/api/toggle-active", handleToggleActive, "POST");
-  app.api("/api/paused", handleToggleActive, "GET");
-  app.api("/api/paused", handleToggleActive, "POST");
-
-  app.api("/api/doctor", () => {
-    return store.doctor();
-  }, "GET");
-
-  const handleResume = (data) => {
-    const { scope, convId } = resolveTargetSession(data, app.config.conversationId);
-    if (scope === "lifetime" || scope === "all") {
-      return store.getResumeState("all", 10);
-    } else if (scope === "app" || scope === "session") {
-      return store.getResumeState("app", 10, { sinceTs: appStartTime });
-    } else {
-      return store.getResumeState(convId, 10);
+  const exemptionsHandler = (data) => {
+    try {
+      return handleExemptions(data, app.config.conversationId);
+    } catch (err) {
+      const payload = { ok: false, error: err.message };
+      if (ResponseClass) {
+        return new ResponseClass(JSON.stringify(payload), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      return payload;
     }
   };
-  app.api("/api/resume", handleResume, "GET");
+  app.api("/api/exemptions", exemptionsHandler, "GET");
+  app.api("/api/exemptions", exemptionsHandler, "POST");
 
-  const handleSourceChunks = (data) => {
-    const sourceId = data.sourceId;
-    if (!sourceId) return { ok: false, chunks: [] };
-    const chunks = store.getSourceChunks(sourceId);
-    return { ok: true, sourceId, chunks };
-  };
+  const toggleHandler = (data) => handleToggleActive(data, app.config.conversationId);
+  app.api("/api/toggle-active", toggleHandler, "GET");
+  app.api("/api/toggle-active", toggleHandler, "POST");
+  app.api("/api/paused", toggleHandler, "GET");
+  app.api("/api/paused", toggleHandler, "POST");
+
+  app.api("/api/doctor", () => store.doctor(), "GET");
+  app.api("/api/resume", (data) => handleResume(data, app.config.conversationId), "GET");
   app.api("/api/source-chunks", handleSourceChunks, "GET");
-
-  const handleSearch = (data) => {
-    const queries = Array.isArray(data.queries) ? data.queries : [data.query || ""];
-    return store.search({ queries, limit: 5 });
-  };
   app.api("/api/search", handleSearch, "GET");
   app.api("/api/search", handleSearch, "POST");
 
-  const handlePurge = (data) => {
-    const { scope, convId } = resolveTargetSession(data, app.config.conversationId);
-    if (scope === "lifetime" || scope === "all") {
-      return store.purge({ scope: "all" });
-    } else if (scope === "app" || scope === "session") {
-      return store.purge({ scope: "app", sinceTs: appStartTime });
-    } else {
-      return store.purge({ scope: "conversation", sessionId: convId });
-    }
-  };
-  app.api("/api/purge", handlePurge, "GET");
-  app.api("/api/purge", handlePurge, "POST");
+  const purgeHandler = (data) => handlePurge(data, app.config.conversationId);
+  app.api("/api/purge", purgeHandler, "GET");
+  app.api("/api/purge", purgeHandler, "POST");
 
   await app.run();
-  console.log(`[context-mode sidecar] registered and running`);
+  console.log("[context-mode sidecar] registered and running");
 } else {
-  // Standalone HTTP server for preview/testing
   const port = process.env.PORT || 8765;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, `http://localhost:${port}`);
@@ -242,201 +326,32 @@ if (isSidecarEnv) {
       res.end(getRenderedHtml());
       return;
     }
-
     if (req.method === "GET" && url.pathname === "/api/stats") {
-      const data = Object.fromEntries(url.searchParams.entries());
-      const stats = getStatsPayload(data);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(stats));
-      return;
+      return dispatchHttpJson(req, res, url, (data) => getStatsPayload(data));
     }
-
     if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/cutoff") {
-      const handleCutoffReq = (data) => {
-        const { scope, targetSid, convId } = resolveTargetSession(data);
-        const cutoffBytes = data.cutoff === "none" || data.cutoff === 0 || data.cutoff === "0" ? 0 : parseInt(data.cutoff, 10);
-        const saved = store.setCutoff(cutoffBytes, targetSid);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            ok: true,
-            cutoffBytes: saved,
-            scope,
-            sessionId: targetSid,
-            globalCutoffBytes: store.getCutoff(null),
-            appCutoffBytes: store.getCutoff("app"),
-            conversationCutoffBytes: store.getCutoff(convId)
-          })
-        );
-      };
-      if (req.method === "GET") {
-        const data = Object.fromEntries(url.searchParams.entries());
-        handleCutoffReq(data);
-      } else {
-        let body = "";
-        req.on("data", (c) => (body += c));
-        req.on("end", () => {
-          try {
-            handleCutoffReq(JSON.parse(body || "{}"));
-          } catch (e) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: e.message }));
-          }
-        });
-      }
-      return;
+      return dispatchHttpJson(req, res, url, (data) => handleCutoff(data));
     }
-
     if ((req.method === "GET" || req.method === "POST") && (url.pathname === "/api/toggle-active" || url.pathname === "/api/paused")) {
-      const handleToggleReq = (data) => {
-        const { scope, targetSid } = resolveTargetSession(data);
-        const current = store.isPaused(targetSid);
-        const newPaused = data.paused !== undefined ? (data.paused === true || data.paused === "true" || data.paused === "1") : !current;
-        const saved = store.setPaused(newPaused, targetSid);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, isPaused: saved, scope, sessionId: targetSid }));
-      };
-      if (req.method === "GET") {
-        const data = Object.fromEntries(url.searchParams.entries());
-        handleToggleReq(data);
-      } else {
-        let body = "";
-        req.on("data", (c) => (body += c));
-        req.on("end", () => {
-          try {
-            handleToggleReq(JSON.parse(body || "{}"));
-          } catch (e) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: e.message }));
-          }
-        });
-      }
-      return;
+      return dispatchHttpJson(req, res, url, (data) => handleToggleActive(data));
     }
-
     if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/exemptions") {
-      const handleExemptReq = (data) => {
-        const { scope, targetSid } = resolveTargetSession(data);
-        const action = data.action || "get";
-        if (action === "toggleCategory" && data.category) {
-          store.toggleExemptCategory(data.category, data.enabled !== undefined ? (data.enabled === true || data.enabled === "true" || data.enabled === "1") : null, targetSid);
-        } else if (action === "setCategories" && Array.isArray(data.categories)) {
-          store.setExemptCategories(data.categories, targetSid);
-        } else if (action === "add" && data.ext) {
-          store.addCustomExemptExtension(data.ext, targetSid);
-        } else if (action === "remove" && data.ext) {
-          store.removeCustomExemptExtension(data.ext, targetSid);
-        } else if (action === "reset") {
-          store.setExemptCategories(null, targetSid);
-          store.setCustomExemptExtensions([], targetSid);
-        } else if (action === "set" && Array.isArray(data.extensions)) {
-          store.setExemptExtensions(data.extensions, targetSid);
-        }
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({
-          ok: true,
-          exemptCategories: store.getExemptCategories(targetSid),
-          customExtensions: store.getCustomExemptExtensions(targetSid),
-          exemptExtensions: store.getExemptExtensions(targetSid),
-          scope,
-          sessionId: targetSid
-        }));
-      };
-      if (req.method === "GET") {
-        const data = Object.fromEntries(url.searchParams.entries());
-        handleExemptReq(data);
-      } else {
-        let body = "";
-        req.on("data", (c) => (body += c));
-        req.on("end", () => {
-          try {
-            handleExemptReq(JSON.parse(body || "{}"));
-          } catch (e) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: e.message }));
-          }
-        });
-      }
-      return;
+      return dispatchHttpJson(req, res, url, (data) => handleExemptions(data));
     }
     if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/purge") {
-      const handlePurgeReq = (data) => {
-        const { scope, convId } = resolveTargetSession(data);
-        let result;
-        if (scope === "lifetime" || scope === "all") {
-          result = store.purge({ scope: "all" });
-        } else if (scope === "app" || scope === "session") {
-          result = store.purge({ scope: "app", sinceTs: appStartTime });
-        } else {
-          result = store.purge({ scope: "conversation", sessionId: convId });
-        }
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(result));
-      };
-      if (req.method === "GET") {
-        const data = Object.fromEntries(url.searchParams.entries());
-        handlePurgeReq(data);
-      } else {
-        let body = "";
-        req.on("data", (c) => (body += c));
-        req.on("end", () => {
-          try {
-            handlePurgeReq(JSON.parse(body || "{}"));
-          } catch (e) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: e.message }));
-          }
-        });
-      }
-      return;
+      return dispatchHttpJson(req, res, url, (data) => handlePurge(data));
     }
-
     if (req.method === "GET" && url.pathname === "/api/doctor") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(store.doctor()));
-      return;
+      return sendJson(res, 200, store.doctor());
     }
-
     if (req.method === "GET" && url.pathname === "/api/resume") {
-      const data = Object.fromEntries(url.searchParams.entries());
-      const { scope, convId } = resolveTargetSession(data);
-      let resume;
-      if (scope === "lifetime" || scope === "all") {
-        resume = store.getResumeState("all", 10);
-      } else if (scope === "app" || scope === "session") {
-        resume = store.getResumeState("app", 10, { sinceTs: appStartTime });
-      } else {
-        resume = store.getResumeState(convId, 10);
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(resume));
-      return;
+      return dispatchHttpJson(req, res, url, (data) => handleResume(data));
     }
-
     if (req.method === "GET" && url.pathname === "/api/source-chunks") {
-      const sourceId = url.searchParams.get("sourceId");
-      const chunks = store.getSourceChunks(sourceId);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, sourceId, chunks }));
-      return;
+      return dispatchHttpJson(req, res, url, handleSourceChunks);
     }
-
-    if (req.method === "POST" && url.pathname === "/api/search") {
-      let body = "";
-      req.on("data", (c) => (body += c));
-      req.on("end", () => {
-        try {
-          const data = JSON.parse(body || "{}");
-          const queries = Array.isArray(data.queries) ? data.queries : [data.query || ""];
-          const result = store.search({ queries, limit: 5 });
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(result));
-        } catch (e) {
-          res.writeHead(400, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: e.message }));
-        }
-      });
-      return;
+    if ((req.method === "GET" || req.method === "POST") && url.pathname === "/api/search") {
+      return dispatchHttpJson(req, res, url, handleSearch);
     }
 
     res.writeHead(404);
